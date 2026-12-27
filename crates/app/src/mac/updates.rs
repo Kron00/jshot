@@ -131,18 +131,30 @@ pub fn run_once() -> i32 {
     0
 }
 
-/// Quits, and starts whatever is now in jshot's place.
+/// Passed to the next jshot if Settings was open, with the place of its window.
+const SETTINGS: &str = "--settings=";
+
+/// Quits, and starts whatever is now in jshot's place. If Settings was open, it
+/// is again: otherwise it looks as if jshot had quit for good.
 pub fn restart(mtm: MainThreadMarker) {
     if let Ok(app) = bundle() {
-        relaunch(mtm, &app, &[]);
+        let settings = ui::settings::place().map(|(x, y)| format!("{SETTINGS}{x},{y}"));
+        relaunch(mtm, &app, settings.as_deref().as_slice());
     }
+}
+
+/// Where Settings was, if jshot has just restarted itself while it was open.
+pub fn settings_before() -> Option<(f64, f64)> {
+    let place = std::env::args().find_map(|a| a.strip_prefix(SETTINGS).map(String::from))?;
+    let (x, y) = place.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
 }
 
 /// Quits, and starts `app`. Returns whether that is under way.
 pub fn relaunch(mtm: MainThreadMarker, app: &Path, args: &[&str]) -> bool {
     // Right after jshot quits, macOS may still refuse to open it (error -600).
     let script = "while kill -0 $0 2>/dev/null; do sleep 0.1; done; \
-                  for i in 1 2 3 4 5; do open \"$@\" && break; sleep 1; done";
+                  for i in $(seq 25); do open \"$@\" && break; sleep 0.2; done";
     let pid = std::process::id().to_string();
     let mut sh = Command::new("/bin/sh");
     sh.args(["-c", script, &pid]).arg(app);
