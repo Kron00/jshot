@@ -32,11 +32,9 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" packaging/Info.plist >
 [ -n "${BUNDLE_ID:-}" ] && plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$APP/Contents/Info.plist"
 [ -f packaging/jshot.icns ] && cp packaging/jshot.icns "$APP/Contents/Resources/"
 
-# Prefer a Developer ID, then our fixed self-signed identity, then ad-hoc.
+# Without our own certificate, fall back to an ad-hoc signature.
 KEYCHAIN="$HOME/Library/Keychains/jshot-signing.keychain-db"
-if [ -n "${CODESIGN_IDENTITY:-}" ]; then
-  codesign --force --options runtime --timestamp -s "$CODESIGN_IDENTITY" "$APP"
-elif [ -f "$KEYCHAIN" ]; then
+if [ -f "$KEYCHAIN" ]; then
   security unlock-keychain -p jshot "$KEYCHAIN"
   # codesign only looks in the search list, so add ours for the call and put the list back.
   OLD=(); while IFS= read -r k; do OLD+=("$(echo "$k" | sed 's/^ *"//;s/"$//')"); done < <(security list-keychains -d user)

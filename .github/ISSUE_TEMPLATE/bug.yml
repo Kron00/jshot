@@ -1,0 +1,17 @@
+name: Something is wrong
+description: jshot did not do what it should
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead. Check that any screenshot is safe to share.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versions
+      description: jshot's version is at the bottom of its Settings window.
+      placeholder: jshot 0.1.0, macOS 26.7, M1, two displays
+    validations:
+      required: true

@@ -1,6 +1,32 @@
 //! Keeps jshot up to date from its GitHub releases.
+//!
+//! A few times a day jshot asks GitHub for the latest release. A newer one is
+//! downloaded, checked against jshot's own code signature and swapped in. jshot
+//! then restarts itself as soon as nothing of it is open.
+//!
+//! `curl` and `ditto` do the heavy lifting. Both ship with macOS, and as separate
+//! processes they add nothing to the memory of an app that is idle all day.
 
+use super::{app, sys, ui};
+use block2::RcBlock;
+use jshot_core::update::{self, Update};
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_app_kit::NSApplication;
+use objc2_core_foundation::{CFRetained, CFURL};
+use objc2_foundation::{NSBundle, NSDictionary, NSString, NSTimer, ns_string};
+use objc2_security::*;
+use std::cell::RefCell;
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::ptr::{NonNull, null_mut};
+
+const LATEST: &str = "https://api.github.com/repos/Kron00/jshot/releases/latest";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HOURS: f64 = 3600.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -13,9 +39,197 @@ pub enum Status {
     Failed(String),
 }
 
+thread_local! {
+    static STATUS: RefCell<Status> = const { RefCell::new(Status::Unknown) };
+}
+
 pub fn status() -> Status {
-    Status::Unknown
+    STATUS.with_borrow(Status::clone)
+}
+
+fn set_status(mtm: MainThreadMarker, s: Status) {
+    STATUS.set(s);
+    ui::settings::refresh(mtm);
+}
+
+/// Checks soon after launch, then every six hours.
+pub fn start() {
+    let automatic = |mtm| {
+        if app::settings().auto_update {
+            check(mtm);
+        }
+    };
+    every(20.0, false, automatic);
+    every(6.0 * HOURS, true, automatic);
+}
+
+fn every(seconds: f64, repeats: bool, f: impl Fn(MainThreadMarker) + 'static) {
+    let block = RcBlock::new(move |_: NonNull<NSTimer>| f(MainThreadMarker::new().unwrap()));
+    // Safety: the timer is made, and fires, on the main thread.
+    let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(seconds, repeats, &block) };
+    // Lets macOS join this with other work instead of waking up for it.
+    timer.setTolerance(seconds / 10.0);
 }
 
 /// Checks now, whatever the settings say. Ends in `ui::settings::refresh`.
-pub fn check(_mtm: MainThreadMarker) {}
+pub fn check(mtm: MainThreadMarker) {
+    if matches!(status(), Status::Checking | Status::Installed(_)) {
+        return;
+    }
+    set_status(mtm, Status::Checking);
+    sys::in_background(install_latest, move |r| {
+        let installed = matches!(r, Ok(Some(_)));
+        set_status(
+            mtm,
+            match r {
+                Ok(Some(version)) => Status::Installed(version),
+                Ok(None) => Status::UpToDate,
+                Err(e) => Status::Failed(e),
+            },
+        );
+        if installed {
+            restart_when_idle(mtm);
+        }
+    });
+}
+
+/// `jshot --update`: the same, from a terminal.
+pub fn run_once() -> i32 {
+    match install_latest() {
+        Ok(Some(v)) => println!("updated from {VERSION} to {v}"),
+        Ok(None) => println!("{VERSION} is the latest version"),
+        Err(e) => {
+            eprintln!("jshot: {e}");
+            return 1;
+        }
+    }
+    0
+}
+
+fn restart_when_idle(mtm: MainThreadMarker) {
+    if app::is_idle() {
+        return restart(mtm);
+    }
+    every(30.0, false, restart_when_idle);
+}
+
+/// Quits, and starts whatever is now in jshot's place.
+pub fn restart(mtm: MainThreadMarker) {
+    let script = "while kill -0 $0 2>/dev/null; do sleep 0.1; done; open \"$1\"";
+    let pid = std::process::id().to_string();
+    if let Ok(app) = bundle() {
+        let _ = Command::new("/bin/sh").args(["-c", script, &pid]).arg(app).spawn();
+        NSApplication::sharedApplication(mtm).terminate(None);
+    }
+}
+
+// ---- Installing ----------------------------------------------------------
+
+fn bundle() -> Result<PathBuf, String> {
+    let path = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string());
+    if path.extension().is_some_and(|e| e == "app") { Ok(path) } else { Err("jshot is not running as an app".into()) }
+}
+
+/// Returns the new version, or `None` if this is the latest one.
+fn install_latest() -> Result<Option<String>, String> {
+    let app = bundle()?;
+    // For testing the updater against a local server.
+    let feed = std::env::var("JSHOT_UPDATE_FEED").unwrap_or_else(|_| LATEST.into());
+    let json = curl(&feed, None).map_err(|_| "could not get the latest version from GitHub")?;
+    let Some(update) = update::newer(&json, VERSION)? else { return Ok(None) };
+    // Next to the app, so that swapping the two is one atomic rename.
+    let stage = Stage::new(app.parent().unwrap_or(Path::new("/")))?;
+    let fresh = download(&update, &stage.0)?;
+    verify(&fresh, &update)?;
+    swap(&fresh, &app)?;
+    Ok(Some(update.version.to_string()))
+}
+
+/// A hidden folder that is removed again, whatever happens.
+struct Stage(PathBuf);
+
+impl Stage {
+    fn new(parent: &Path) -> Result<Stage, String> {
+        let dir = parent.join(format!(".jshot-update-{}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| format!("cannot write to {}: {e}", parent.display()))?;
+        Ok(Stage(dir))
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(c: &mut Command) -> Result<Vec<u8>, String> {
+    let out = c.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(out.stdout);
+    }
+    let error = String::from_utf8_lossy(&out.stderr);
+    Err(error.lines().last().unwrap_or("the update failed").trim().into())
+}
+
+fn curl(url: &str, to: Option<&Path>) -> Result<String, String> {
+    let mut c = Command::new("/usr/bin/curl");
+    c.args(["--fail", "--silent", "--show-error", "--location", "--retry", "2", "--max-time", "300"]);
+    c.args(["--user-agent", concat!("jshot/", env!("CARGO_PKG_VERSION"))]);
+    if let Some(file) = to {
+        c.arg("--output").arg(file);
+    }
+    run(c.arg("--").arg(url)).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+fn download(update: &Update, dir: &Path) -> Result<PathBuf, String> {
+    let zip = dir.join(update::ASSET);
+    curl(&update.url, Some(&zip))?;
+    run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(dir))?;
+    Ok(dir.join("jshot.app"))
+}
+
+/// Accepts the download only if it is signed by whoever signed this copy, has
+/// not been changed since, and is the version it claims to be.
+fn verify(fresh: &Path, update: &Update) -> Result<(), String> {
+    let refused = || "the download is not signed by the makers of jshot, so it was not installed".to_string();
+    unsafe {
+        let mut code: *mut SecCode = null_mut();
+        SecCode::copy_self(SecCSFlags::empty(), NonNull::from(&mut code));
+        let me = CFRetained::from_raw(NonNull::new(code).ok_or_else(refused)?);
+        let mut requirement: *mut SecRequirement = null_mut();
+        // Documented to take a SecCode where a SecStaticCode is expected.
+        let me = &*(&raw const *me).cast::<SecStaticCode>();
+        SecCode::copy_designated_requirement(me, SecCSFlags::empty(), NonNull::from(&mut requirement));
+        let requirement = CFRetained::from_raw(NonNull::new(requirement).ok_or_else(refused)?);
+
+        let url = CFURL::from_directory_path(fresh).ok_or_else(refused)?;
+        let mut code: *const SecStaticCode = null_mut();
+        SecStaticCode::create_with_path(&url, SecCSFlags::empty(), NonNull::from(&mut code));
+        let code = CFRetained::from_raw(NonNull::new(code.cast_mut()).ok_or_else(refused)?);
+        let strict = SecCSFlags(kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode);
+        if code.check_validity(strict, Some(&requirement)) != 0 {
+            return Err(refused());
+        }
+    }
+    let plist = NSString::from_str(&fresh.join("Contents/Info.plist").to_string_lossy());
+    #[allow(deprecated)]
+    let info: Option<Retained<NSDictionary<NSString, AnyObject>>> =
+        unsafe { NSDictionary::dictionaryWithContentsOfFile(&plist) };
+    let version = info
+        .and_then(|i| i.objectForKey(ns_string!("CFBundleShortVersionString")))
+        .and_then(|v| v.downcast::<NSString>().ok());
+    if version.is_none_or(|v| v.to_string() != update.version.to_string()) {
+        return Err("the download is not the version it claims to be".into());
+    }
+    Ok(())
+}
+
+/// Exchanges the two apps in one step, so there is always a working jshot.
+fn swap(fresh: &Path, app: &Path) -> Result<(), String> {
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
+    let (a, b) = (c(fresh)?, c(app)?);
+    if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {
+        return Err(format!("cannot replace {}: {}", app.display(), std::io::Error::last_os_error()));
+    }
+    Ok(())
+}

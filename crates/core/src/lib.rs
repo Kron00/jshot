@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod hotkey;
 pub mod selection;
 pub mod settings;
+pub mod update;
 
 pub use bitmap::{Bitmap, IRect};
 pub use color::Color;

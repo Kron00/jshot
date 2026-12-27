@@ -2,7 +2,7 @@
 
 use super::sys::capture::{self, Frozen};
 use super::sys::{self, hotkeys, in_background, pasteboard, permissions};
-use super::ui;
+use super::{ui, updates};
 use jshot_core::hotkey::Hotkey;
 use jshot_core::selection::Target;
 use jshot_core::settings::Settings;
@@ -66,9 +66,15 @@ fn started(mtm: MainThreadMarker) {
         }
     });
     hotkeys::set(hotkeys::Slot::Snip, Some(settings().hotkey));
+    updates::start();
     if first_run || !permissions::can_capture() {
         ui::settings::show(mtm);
     }
+}
+
+/// Whether nothing is going on, so that an update may restart jshot.
+pub fn is_idle() -> bool {
+    !BUSY.get() && ui::is_idle()
 }
 
 // ---- Settings ------------------------------------------------------------

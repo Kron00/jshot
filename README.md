@@ -1,3 +1,64 @@
-# jshot
+<p align="center">
+  <img src="assets/icon.png" width="128" height="128" alt="">
+</p>
 
-A small, fast screenshot tool for macOS. Press a shortcut, select, and it is on your clipboard.
+<h1 align="center">jshot</h1>
+
+<p align="center">
+  A small, fast screenshot tool for macOS.<br>
+  Press a shortcut, select, and it is on your clipboard.
+</p>
+
+## Use it
+
+Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd>, then:
+
+| Do this | To capture |
+| --- | --- |
+| Drag | an area |
+| Click | the window under the pointer |
+| Press <kbd>Return</kbd> | the whole screen |
+
+Then paste. That is all there is to it.
+
+While dragging, hold <kbd>Shift</kbd> for a square, <kbd>Option</kbd> to grow from
+the centre, or <kbd>Space</kbd> to move the area. <kbd>Esc</kbd> cancels.
+
+Choose your own shortcut in Settings. You can also turn on **Show Edit after a
+snip** there: a small popup then offers an editor with arrows, boxes, pen,
+highlighter, text, pixelate and crop.
+
+## Install
+
+jshot needs macOS 14 or later, on Apple silicon or Intel.
+
+1. Download `jshot.zip` from the [latest release](https://github.com/Kron00/jshot/releases/latest),
+   open it, and move jshot to your Applications folder.
+2. Open jshot and allow Screen Recording when it asks.
+
+jshot is not notarized by Apple yet, so macOS blocks the first launch. To allow it,
+go to System Settings → Privacy & Security and click **Open Anyway**.
+
+After that jshot keeps itself up to date.
+
+## Light and private
+
+- jshot is native Rust and AppKit: no web view, no background helpers. Idle, it
+  uses about 10 MB of memory.
+- Captures go to your clipboard and nowhere else. The only thing jshot sends over
+  the network is a check for updates, and you can turn that off.
+
+## Build it yourself
+
+```sh
+git clone https://github.com/Kron00/jshot.git && cd jshot
+scripts/signing-identity.sh
+scripts/bundle.sh
+open dist/jshot.app
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out.
+
+## License
+
+[MIT](LICENSE)
