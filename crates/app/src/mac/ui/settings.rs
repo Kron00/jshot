@@ -1,5 +1,6 @@
 //! Settings doubles as the first-run window.
-use super::{after, alert, button, frame, front, label, menu, sys, window};
+use super::popup::Timer;
+use super::{alert, button, frame, front, label, menu, sys, window};
 use crate::mac::{app, record, updates};
 use jshot_core::hotkey::Hotkey;
 use objc2::rc::Retained;
@@ -14,6 +15,7 @@ struct Access {
     title: Retained<NSTextField>,
     note: Retained<NSTextField>,
     button: Retained<NSButton>,
+    poll: Option<Timer>,
 }
 
 struct Settings {
@@ -38,7 +40,7 @@ pub fn visible() -> bool {
 }
 
 fn hint() -> &'static str {
-    if record::available() { "Press it twice to record the screen." } else { "Snips go straight to the clipboard." }
+    if record::available() { "Press twice to record the screen." } else { "Snips go straight to the clipboard." }
 }
 
 fn recording(on: bool, error: Option<&str>) {
@@ -179,7 +181,7 @@ pub fn show(mtm: MainThreadMarker) {
         return front(&w);
     }
     let missing = !permissions::can_capture() || NEEDS_RESTART.get();
-    // Everything above the switches moves up for the one about recordings.
+    // Leave room for the voice switch only on systems that support recording.
     let up = if record::available() { 38.0 } else { 0.0 };
     let height = up + if missing { 388.0 } else { 296.0 };
     let w = window(mtm, "jshot", NSSize { width: 392.0, height }, NSWindowStyleMask::empty());
@@ -200,13 +202,21 @@ pub fn show(mtm: MainThreadMarker) {
         note.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         divider(up + 299.0);
         let button = button(&c, "Allow…", frame(246.0, up + 347.0, 128.0, 32.0), &c, sel!(access:));
-        Access { title, note, button }
+        let poll = Timer::new(1.2, true, |mtm| {
+            if permissions::can_capture() {
+                refresh(mtm);
+            }
+        });
+        Access { title, note, button, poll: Some(poll) }
     });
     let title = label(&c, "Snip shortcut", frame(22.0, up + 256.0, 200.0, 20.0));
     title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
     let hint = label(&c, hint(), frame(22.0, up + 236.0, 222.0, 18.0));
     hint.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     let shortcut = button(&c, "", frame(250.0, up + 241.0, 124.0, 34.0), &c, sel!(record:));
+    if record::available() {
+        shortcut.setAccessibilityHelp(Some(ns_string!("Press once to snip, twice to record, and once more to stop.")));
+    }
     divider(up + 219.0);
     let switch = |tag, name, on, y| {
         label(&c, name, frame(22.0, y, 280.0, 20.0));
@@ -242,29 +252,15 @@ pub fn show(mtm: MainThreadMarker) {
     refresh(mtm);
     w.center();
     front(&w);
-    if missing {
-        poll(w.windowNumber());
-    }
-}
-
-fn poll(window: isize) {
-    after(1200, move |mtm| {
-        if OPEN.with_borrow(|s| s.as_ref().is_some_and(|s| s.window.windowNumber() == window)) {
-            if permissions::can_capture() {
-                refresh(mtm);
-            } else {
-                poll(window);
-            }
-        }
-    });
 }
 
 pub fn refresh(_mtm: MainThreadMarker) {
     use updates::Status;
-    OPEN.with_borrow(|open| {
+    OPEN.with_borrow_mut(|open| {
         let Some(s) = open else { return };
-        if let Some(access) = &s.permission {
+        if let Some(access) = &mut s.permission {
             if permissions::can_capture() {
+                access.poll = None;
                 NEEDS_RESTART.set(true);
                 access.title.setStringValue(ns_string!("Screen Recording allowed"));
                 access.note.setStringValue(ns_string!("Relaunch jshot to start taking screenshots."));

@@ -19,10 +19,28 @@ use std::time::Instant;
 use sys::hotkeys::{self, Slot};
 use sys::record::Video;
 
-/// How long the popup stays, in milliseconds.
-const STAYS: u64 = 3000;
+/// A panel owns its timers. Closing it early cancels pending work, including
+/// when another panel immediately takes its place.
+pub(super) struct Timer(Retained<NSTimer>);
+
+impl Timer {
+    pub(super) fn new(seconds: f64, repeats: bool, f: impl Fn(MainThreadMarker) + Send + 'static) -> Self {
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| f(MainThreadMarker::new().unwrap()));
+        // Safety: the callback is Send and scheduled on the main run loop.
+        Self(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(seconds, repeats, &block) })
+    }
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        self.0.invalidate();
+    }
+}
+
+/// How long the popup stays, in seconds.
+const STAYS: f64 = 3.0;
 /// How long it stays once a pointer that moved over it has come to rest.
-const RESTS: u64 = 1500;
+const RESTS: f64 = 1.5;
 
 /// What the popup is about.
 enum Copied {
@@ -42,6 +60,7 @@ struct Popup {
     detail: Retained<NSTextField>,
     screen: u32,
     shown: Instant,
+    timeout: Timer,
 }
 
 thread_local! {
@@ -159,8 +178,14 @@ pub fn show(mtm: MainThreadMarker, snip: Arc<Bitmap>, near: Rect) {
 
 /// Says that the video is ready to paste, and offers to show its file.
 pub fn show_video(mtm: MainThreadMarker, video: &Video, near: Rect) {
-    let detail = format!("{}  ·  {}", clock(video.seconds), file_size(video.bytes));
-    open(mtm, near, Copied::Video(video.file.clone()), ["Video copied", &detail, "Show"], [86.0, 112.0, 71.0]);
+    let detail = format!("{} · {}", clock(video.seconds), file_size(video.bytes));
+    let width = text_width(mtm, &detail) + 6.0;
+    open(mtm, near, Copied::Video(video.file.clone()), ["Video copied", &detail, "Show"], [89.0, width, 71.0]);
+}
+
+/// Measure with the same font and insets as the panel's labels.
+pub(super) fn text_width(mtm: MainThreadMarker, text: &str) -> f64 {
+    NSTextField::labelWithString(&NSString::from_str(text), mtm).fittingSize().width.ceil()
 }
 
 /// Shows a popup with a tick, a status, a detail and a button. Returns the detail.
@@ -202,6 +227,10 @@ fn open(
     let detail = label(&content, detail, frame(detail_x, 13.0, widths[1], 20.0));
     detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
     let action = button(&content, action, frame(action_x, 7.0, widths[2], 32.0), &panel, sel!(act:));
+    if matches!(copied, Copied::Video(_)) {
+        action.setAccessibilityLabel(Some(ns_string!("Show recording in Finder")));
+        action.setToolTip(Some(ns_string!("Show in Finder")));
+    }
     panel.orderFrontRegardless();
     let shown = Instant::now();
     // Command-Tab and the Dock switch apps without a click the monitors see.
@@ -214,22 +243,36 @@ fn open(
         );
     }
     let clicks = watch_clicks(shown);
-    OPEN.set(Some(Popup { panel, action, clicks, copied, status, detail: detail.clone(), screen: screen.id, shown }));
     let pointer = sys::pointer(mtm);
-    after(STAYS, move |mtm| expire(mtm, shown, pointer));
+    let timeout = Timer::new(STAYS, false, move |mtm| expire(mtm, pointer));
+    OPEN.set(Some(Popup {
+        panel,
+        action,
+        clicks,
+        copied,
+        status,
+        detail: detail.clone(),
+        screen: screen.id,
+        shown,
+        timeout,
+    }));
     Some(detail)
 }
 
 /// A pointer on its way to the button keeps the popup open. One that only rests there
 /// does not: the popup often appears right under it.
-fn expire(mtm: MainThreadMarker, shown: Instant, before: Point) {
-    if let Some(bounds) = OPEN.with_borrow(|s| s.as_ref().filter(|p| p.shown == shown).map(|p| p.panel.frame())) {
-        let now = sys::pointer(mtm);
-        if now != before && sys::from_ns(bounds, mtm).contains(now) {
-            after(RESTS, move |mtm| expire(mtm, shown, now));
-        } else {
-            close(mtm);
+fn expire(mtm: MainThreadMarker, before: Point) {
+    let now = sys::pointer(mtm);
+    let extend = OPEN.with_borrow_mut(|s| {
+        let Some(p) = s else { return false };
+        if now == before || !sys::from_ns(p.panel.frame(), mtm).contains(now) {
+            return false;
         }
+        p.timeout = Timer::new(RESTS, false, move |mtm| expire(mtm, now));
+        true
+    });
+    if !extend {
+        close(mtm);
     }
 }
 
@@ -240,7 +283,7 @@ fn close_if(mtm: MainThreadMarker, shown: Instant) {
     }
 }
 
-pub fn copy(mtm: MainThreadMarker) {
+pub fn copy(_mtm: MainThreadMarker) {
     let Some((snip, shown)) = OPEN.with_borrow_mut(|s| {
         let p = s.as_mut()?;
         let Copied::Snip(snip) = &mut p.copied else { return None };
@@ -254,7 +297,11 @@ pub fn copy(mtm: MainThreadMarker) {
     };
     clear_keys();
     app::copy(Arc::unwrap_or_clone(snip), move || {
-        after(250, move |_| close_if(mtm, shown));
+        OPEN.with_borrow_mut(|s| {
+            if let Some(p) = s.as_mut().filter(|p| p.shown == shown) {
+                p.timeout = Timer::new(0.25, false, close);
+            }
+        });
     });
 }
 

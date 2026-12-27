@@ -41,6 +41,7 @@ struct Menu {
     menu: Retained<NSMenu>,
     commands: Retained<Commands>,
     snip: Retained<NSMenuItem>,
+    record: Option<Retained<NSMenuItem>>,
 }
 
 thread_local! {
@@ -59,6 +60,7 @@ fn dress(icon: &NSStatusItem, menu: &Menu, recording: Option<f64>) {
     let Some(button) = icon.button(menu.menu.mtm()) else { return };
     let Some(seconds) = recording else {
         icon.setMenu(Some(&menu.menu));
+        button.setImagePosition(NSCellImagePosition::ImageOnly);
         button.setImage(Some(&symbol("viewfinder", "jshot")));
         button.setTitle(ns_string!(""));
         button.setAccessibilityLabel(Some(ns_string!("jshot")));
@@ -67,17 +69,20 @@ fn dress(icon: &NSStatusItem, menu: &Menu, recording: Option<f64>) {
     if icon.menu(menu.menu.mtm()).is_some() {
         icon.setMenu(None);
         let red = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::systemRedColor());
-        let stop = symbol("stop.circle.fill", "Stop recording").imageWithSymbolConfiguration(&red);
-        button.setImage(stop.as_deref());
+        let stop = symbol("stop.circle.fill", "Stop recording");
+        let stop = stop.imageWithSymbolConfiguration(&red).unwrap_or(stop);
+        stop.setTemplate(false);
+        button.setImage(Some(&stop));
         button.setImagePosition(NSCellImagePosition::ImageLeading);
         button.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(0.0, unsafe { NSFontWeightRegular })));
-        button.setAccessibilityLabel(Some(ns_string!("Stop recording")));
         unsafe {
             button.setTarget(Some(&menu.commands));
             button.setAction(Some(sel!(stop:)));
         }
     }
-    button.setTitle(&NSString::from_str(&clock(seconds)));
+    let time = clock(seconds);
+    button.setTitle(&NSString::from_str(&time));
+    button.setAccessibilityLabel(Some(&NSString::from_str(&format!("Stop recording, {time} elapsed"))));
 }
 
 /// Brings the menu bar in line with the settings.
@@ -86,15 +91,24 @@ pub fn refresh() {
         let Some(menu) = menu.get() else { return };
         let mut shown = menu.icon.borrow_mut();
         let recording = record::elapsed();
-        // A recording always shows, or nobody would know that it runs.
-        if !app::settings().menu_bar && recording.is_none() {
+        // A recording always shows, even when the usual menu item is hidden.
+        if recording.is_some() {
+            return dress(shown.get_or_insert_with(|| icon(&menu.menu)), menu, recording);
+        }
+        let settings = app::settings();
+        if !settings.menu_bar {
             if let Some(old) = shown.take() {
                 NSStatusBar::systemStatusBar().removeStatusItem(&old);
             }
         } else {
             dress(shown.get_or_insert_with(|| icon(&menu.menu)), menu, recording);
         }
-        let key = app::settings().hotkey;
+        let key = settings.hotkey;
+        if let Some(item) = &menu.record {
+            let hint = NSString::from_str(&format!("Press {key} twice"));
+            item.setSubtitle(Some(&hint));
+            item.setAccessibilityHelp(Some(&hint));
+        }
         let cap = *key.caps().last().unwrap();
         let mut mask = NSEventModifierFlags::empty();
         for (on, flag) in [
@@ -107,14 +121,15 @@ pub fn refresh() {
                 mask |= flag;
             }
         }
-        if cap.len() == 1 {
-            menu.snip.setTitle(ns_string!("Snip"));
-            menu.snip.setKeyEquivalent(&NSString::from_str(&cap.to_lowercase()));
-            menu.snip.setKeyEquivalentModifierMask(mask);
-        } else {
-            menu.snip.setKeyEquivalent(ns_string!(""));
-            menu.snip.setTitle(&NSString::from_str(&format!("Snip     {key}")));
-        }
+        // AppKit represents function keys with a single private-use character.
+        let function = cap.strip_prefix('F').and_then(|n| n.parse::<u32>().ok());
+        let equivalent = match function {
+            Some(n) => char::from_u32(NSF1FunctionKey + n - 1).unwrap().to_string(),
+            None if cap == "Space" => " ".into(),
+            None => cap.to_lowercase(),
+        };
+        menu.snip.setKeyEquivalent(&NSString::from_str(&equivalent));
+        menu.snip.setKeyEquivalentModifierMask(mask);
     });
 }
 
@@ -144,11 +159,12 @@ pub fn install(mtm: MainThreadMarker) {
     let menu = NSMenu::new(mtm);
     let snip = item(&menu, "Snip", sel!(snip:), "");
     unsafe { snip.setTarget(Some(&commands)) };
-    if record::available() {
+    let record = record::available().then(|| {
         let record = item(&menu, "Record Screen", sel!(record:), "");
         unsafe { record.setTarget(Some(&commands)) };
-        record.setToolTip(Some(ns_string!("Or press the snip shortcut twice")));
-    }
+        record
+    });
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
     let main = NSMenu::new(mtm);
     let application = submenu(&main, "jshot");
     for m in [&menu, &application] {
@@ -171,7 +187,7 @@ pub fn install(mtm: MainThreadMarker) {
     item(&edit, "Select All", sel!(selectAll:), "a");
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
     MENU.with(|cell| {
-        cell.get_or_init(|| Menu { icon: RefCell::new(None), menu, commands, snip });
+        cell.get_or_init(|| Menu { icon: RefCell::new(None), menu, commands, snip, record });
     });
     refresh();
 }
