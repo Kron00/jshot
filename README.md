@@ -49,7 +49,7 @@ You can hide the menu bar icon there too. Open jshot again to get Settings back.
 
 Press the shortcut **twice** to record the screen you are on, with your voice.
 Press it once more to stop. The video is on your clipboard, ready to paste into a
-chat, a ticket or an AI agent. In a terminal, its path is pasted.
+chat, a ticket or an AI agent.
 
 This is made for showing a problem instead of describing it:
 
@@ -58,7 +58,8 @@ This is made for showing a problem instead of describing it:
   without a break. For the same scrolling, the recorder built into macOS takes 280 MB.
 - **Sharp text.** Up to 2560 pixels wide, and more on larger displays. The quality
   is set where text recognition still reads the smallest code.
-- **A clear voice.** The level sets itself, whether you whisper or shout.
+- **A clear voice.** The level sets itself, whether you whisper or shout. If the
+  microphone gives no sound, as on a MacBook with the lid closed, jshot tells you.
 - **Visible clicks.** Each one gets a ring, so that whoever watches knows what you
   pressed.
 

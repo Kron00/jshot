@@ -27,6 +27,8 @@ pub enum Microphone {
     Blocked,
     /// This Mac has none.
     Missing,
+    /// It is on, but not a sound comes out, as from a MacBook with the lid closed.
+    Silent,
 }
 
 /// Whether jshot may listen. The first time, macOS asks the user, and this waits

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-pub use engine::level;
+pub use engine::{level, sound};
 
 enum State {
     Off,

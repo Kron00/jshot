@@ -178,7 +178,8 @@ pub fn show(mtm: MainThreadMarker, snip: Arc<Bitmap>, near: Rect) {
 
 /// Says that the video is ready to paste, and offers to show its file.
 pub fn show_video(mtm: MainThreadMarker, video: &Video, near: Rect) {
-    let detail = format!("{} · {}", clock(video.seconds), file_size(video.bytes));
+    let sound = if video.silent { " · no sound" } else { "" };
+    let detail = format!("{} · {}{sound}", clock(video.seconds), file_size(video.bytes));
     let width = text_width(mtm, &detail) + 6.0;
     open(mtm, near, Copied::Video(video.file.clone()), ["Video copied", &detail, "Show"], [89.0, width, 71.0]);
 }

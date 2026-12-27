@@ -12,16 +12,13 @@ pub fn copy_png(png: &[u8]) -> bool {
     p.setData_forType(Some(&NSData::with_bytes(png)), unsafe { NSPasteboardTypePNG })
 }
 
-/// Puts a file on the clipboard, as Finder does. Chats and mail attach it. Where
-/// only text fits, such as a terminal, its path is pasted.
+/// Puts a file on the clipboard, so that chats and mail attach it. No text comes
+/// with it: some apps would paste that instead of the file.
 pub fn copy_file(file: &Path) -> bool {
     let path = NSString::from_str(&file.to_string_lossy());
     let Some(url) = NSURL::fileURLWithPath(&path).absoluteString() else { return false };
     let item = NSPasteboardItem::new();
-    unsafe {
-        item.setString_forType(&url, NSPasteboardTypeFileURL);
-        item.setString_forType(&path, NSPasteboardTypeString);
-    }
+    item.setString_forType(&url, unsafe { NSPasteboardTypeFileURL });
     let p = NSPasteboard::generalPasteboard();
     p.clearContents();
     p.writeObjects(&NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]))

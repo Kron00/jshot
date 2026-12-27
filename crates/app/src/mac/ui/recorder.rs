@@ -1,4 +1,5 @@
-//! The start pill lasts two seconds. Only the menu bar clock stays until stop.
+//! The start pill lasts two seconds, or longer if the microphone gives no sound.
+//! Only the menu bar clock stays until stop.
 use super::popup::{self, Timer};
 use super::{floating, frame, label, menu, symbol, sys};
 use crate::mac::{app, record};
@@ -16,7 +17,9 @@ struct Pill {
     status: Retained<NSTextField>,
     mic: Retained<NSImageView>,
     voice: Retained<NSTextField>,
-    meter: Option<Timer>,
+    /// Moves the bars, and the layer they are in.
+    meter: Option<(Timer, Retained<CALayer>)>,
+    listens: bool,
     timeout: Option<Timer>,
 }
 
@@ -63,10 +66,10 @@ pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) {
     line.setBoxType(NSBoxType::Separator);
     content.addSubview(&line);
     let mic = icon("mic.fill", "Microphone", divider + 10.0);
-    let voice = label(&content, "Waiting", frame(divider + 30.0, 13.0, 56.0, 20.0));
+    let voice = label(&content, "Waiting", frame(divider + 30.0, 13.0, 62.0, 20.0));
     voice.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     voice.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    let pill = Pill { panel, dot, status, mic, voice, meter: None, timeout: None };
+    let pill = Pill { panel, dot, status, mic, voice, meter: None, listens: false, timeout: None };
     if !settings.voice {
         pill.muted(None);
     }
@@ -80,9 +83,11 @@ impl Pill {
         let (text, description) = match microphone {
             Some(Microphone::Blocked) => ("Blocked", "Microphone access blocked"),
             Some(Microphone::Missing) => ("No mic", "No microphone connected"),
+            Some(Microphone::Silent) => ("No sound", "No sound from the microphone"),
             _ => ("Mic off", "Microphone off"),
         };
         self.mic.setImage(Some(&symbol("mic.slash.fill", description)));
+        self.mic.setAccessibilityLabel(Some(&NSString::from_str(description)));
         let color = if microphone.is_some() { NSColor::systemOrangeColor() } else { NSColor::secondaryLabelColor() };
         self.mic.setContentTintColor(Some(&color));
         self.voice.setTextColor(Some(&NSColor::labelColor()));
@@ -97,7 +102,8 @@ pub fn started(_mtm: MainThreadMarker, microphone: Option<Microphone>) {
         p.dot.setImage(Some(&symbol("record.circle.fill", "Recording")));
         p.dot.setContentTintColor(Some(&NSColor::systemRedColor()));
         p.status.setStringValue(ns_string!("Recording"));
-        if microphone == Some(Microphone::Ready) {
+        p.listens = microphone == Some(Microphone::Ready);
+        if p.listens {
             p.mic.setAccessibilityLabel(Some(ns_string!("Microphone on")));
             p.mic.setContentTintColor(Some(&NSColor::labelColor()));
             if reduced_motion() {
@@ -110,26 +116,44 @@ pub fn started(_mtm: MainThreadMarker, microphone: Option<Microphone>) {
         } else {
             p.muted(microphone);
         }
-        p.timeout = Some(Timer::new(2.0, false, fade));
+        p.timeout = Some(Timer::new(2.0, false, settle));
     });
     tick();
 }
 
+/// By now a working microphone has given some sound. If not, better to say so
+/// than to let somebody talk to a dead one.
+fn settle(mtm: MainThreadMarker) {
+    let silent = PILL.with_borrow_mut(|p| {
+        let Some(p) = p.as_mut().filter(|p| p.listens && !record::sound()) else { return false };
+        if let Some((_, bars)) = p.meter.take() {
+            bars.removeFromSuperlayer();
+        }
+        p.muted(Some(Microphone::Silent));
+        p.timeout = Some(Timer::new(4.0, false, fade));
+        true
+    });
+    if !silent {
+        fade(mtm);
+    }
+}
+
 /// The last few microphone samples. At silence the bars settle into dots.
-fn meter(slot: &NSTextField) -> Timer {
+fn meter(slot: &NSTextField) -> (Timer, Retained<CALayer>) {
     slot.setWantsLayer(true);
-    let layer = slot.layer().unwrap();
+    let all = CALayer::new();
+    slot.layer().unwrap().addSublayer(&all);
     let color = NSColor::labelColor().CGColor();
     let bars: [_; 8] = std::array::from_fn(|i| {
         let bar = CALayer::new();
         bar.setCornerRadius(1.5);
         bar.setBackgroundColor(Some(&color));
         bar.setFrame(frame(4.0 + i as f64 * 6.0, 8.5, 3.0, 3.0));
-        layer.addSublayer(&bar);
+        all.addSublayer(&bar);
         bar
     });
     let bars = dispatch2::MainThreadBound::new(bars, slot.mtm());
-    Timer::new(0.05, true, move |mtm| {
+    let timer = Timer::new(0.05, true, move |mtm| {
         let bars = bars.get(mtm);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
@@ -141,7 +165,8 @@ fn meter(slot: &NSTextField) -> Timer {
             bar.setFrame(frame(bar.frame().origin.x, 10.0 - h * 0.5, 3.0, h));
         }
         CATransaction::commit();
-    })
+    });
+    (timer, all)
 }
 
 fn tick() {

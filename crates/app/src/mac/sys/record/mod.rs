@@ -24,7 +24,7 @@ use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-pub use voice::level;
+pub use voice::{level, sound};
 
 type Movie = Writer<BufWriter<File>>;
 
@@ -86,6 +86,8 @@ pub struct Video {
     pub file: PathBuf,
     pub seconds: f64,
     pub bytes: u64,
+    /// The microphone was on, but gave no sound at all.
+    pub silent: bool,
 }
 
 /// Records `screen` into `file`, without any window of ours but `keep`. Returns once the first frame is in and, if
@@ -139,6 +141,7 @@ impl Recording {
     /// Stops, and waits until the file is complete.
     pub fn stop(self) -> Result<Video, Error> {
         let end = now();
+        let silent = self.has_voice() && !sound();
         self.stream.stop();
         drop(self.voice);
         self.encoder.finish();
@@ -146,7 +149,7 @@ impl Recording {
         let done = movie.ok_or(Error::Failed("the file is gone".into()))?.finish(end);
         let failed = self.events.try_iter().find_map(|e| if let Event::Failed(e) = e { Some(e) } else { None });
         match (done, failed) {
-            (Ok((seconds, bytes)), _) => Ok(Video { file: self.file, seconds, bytes }),
+            (Ok((seconds, bytes)), _) => Ok(Video { file: self.file, seconds, bytes, silent }),
             (_, Some(e)) => Err(e),
             (Err(e), None) => Err(Error::Failed(e.to_string())),
         }

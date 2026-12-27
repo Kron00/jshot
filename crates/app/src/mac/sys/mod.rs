@@ -119,7 +119,7 @@ pub fn settings_file() -> PathBuf {
 }
 
 /// A new file in the Movies folder for a recording that starts now. The name has
-/// no spaces, so that the path can go straight into a terminal or a prompt.
+/// no spaces, which some upload forms do not like.
 pub fn new_video_file() -> std::io::Result<PathBuf> {
     let dir = std::env::home_dir().unwrap_or_else(|| "/".into()).join("Movies/jshot");
     std::fs::create_dir_all(&dir)?;

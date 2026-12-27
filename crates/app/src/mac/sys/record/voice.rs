@@ -9,7 +9,7 @@ use objc2_core_media::CMClock;
 use std::ffi::c_void;
 use std::ptr::{NonNull, null, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Clear speech. Speech models listen at less than this.
 const BITS_PER_SECOND: u32 = 32_000;
@@ -17,10 +17,17 @@ const BITS_PER_SECOND: u32 = 32_000;
 const DELIVERY: u32 = RATE / 20;
 
 static LEVEL: AtomicU32 = AtomicU32::new(0);
+static SOUND: AtomicBool = AtomicBool::new(false);
 
 /// How loud the voice is right now, from 0 to 1.
 pub fn level() -> f32 {
     f32::from_bits(LEVEL.load(Ordering::Relaxed))
+}
+
+/// Whether the microphone has given anything but zeros in this recording. Even an
+/// empty room is never quite zero: only a microphone that is cut off is.
+pub fn sound() -> bool {
+    SOUND.load(Ordering::Relaxed)
 }
 
 struct State {
@@ -62,6 +69,7 @@ fn format(id: u32, flags: u32, packet_bytes: u32, frames: u32, bits: u32) -> Aud
 impl Voice {
     /// `None` if the microphone does not work. The recording goes on without it.
     pub fn start(output: Arc<Output>) -> Option<Voice> {
+        SOUND.store(false, Ordering::Relaxed);
         let mut pcm = format(kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 4, 1, 32);
         let mut aac = format(kAudioFormatMPEG4AAC, 0, 0, PACKET, 0);
         let mut converter = null_mut();
@@ -154,6 +162,9 @@ impl State {
             });
             at
         });
+        if samples.iter().any(|s| *s != 0.0) {
+            SOUND.store(true, Ordering::Relaxed);
+        }
         // After a pause, such as a change of microphone, silence fills the gap, so
         // that the words stay with the picture.
         let mut missing = (at - first) * i64::from(RATE) / TICKS - self.heard;
