@@ -12,8 +12,8 @@ not finished, however good it is.
    waits: not for the second press of a double press, not for a file, not for the
    network. Slow work runs on another thread, after the user has what they wanted.
 2. **Light, always.** jshot sits in the menu bar all day. When idle it does nothing:
-   no polling and no caches, and one timer that looks for updates every six hours.
-   What a snip or a recording needs is freed when it is over.
+   no polling and no caches, and one timer that looks for updates and clears old
+   videos every six hours. What a snip or a recording needs is freed when it is over.
 3. **Simple.** One shortcut: press for a snip, press twice for a video. It is copied
    at once. Nobody should need Settings.
 4. **Few settings.** The default is what most people want. Add a switch only if
@@ -22,7 +22,10 @@ not finished, however good it is.
    No text next to it.
 6. **Say what went wrong.** If something does not work, such as a silent microphone,
    the user learns it now and not when they paste.
-7. **Private.** No account, no telemetry, no cloud. The only network request looks
+7. **Hands off other files.** jshot removes only what it made itself: videos in
+   `Movies/jshot` that still have the exact name it gave them. They go to the Trash
+   and are never deleted for good.
+8. **Private.** No account, no telemetry, no cloud. The only network request looks
    for updates on GitHub.
 
 ## Limits

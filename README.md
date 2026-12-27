@@ -62,8 +62,12 @@ This is made for showing a problem instead of describing it:
   microphone gives no sound, as on a MacBook with the lid closed, jshot tells you.
 
 A small bar shows that jshot is recording and that it hears you. It is not in the
-video. Videos are kept in `Movies/jshot`. In Settings you can turn your voice off,
-or let the bar fade out after two seconds.
+video. In Settings you can turn your voice off, or let the bar fade out after two
+seconds.
+
+Videos are kept in `Movies/jshot` for 7 days and then go to the Trash, so that they
+never fill your disk. To keep one, rename it or move it. To keep all of them, turn
+this off in Settings.
 
 ## Install
 

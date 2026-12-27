@@ -2,6 +2,7 @@
 //! the video is, and how a recording is described.
 
 use crate::geometry::Size;
+use std::time::Duration;
 
 /// What a press of the shortcut asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +80,28 @@ pub fn video_size(points: Size, scale: f64) -> (usize, usize) {
     (even(points.w), even(points.h))
 }
 
+/// How long videos stay before they go to the Trash. Long enough to paste one again.
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The name of a video that starts at this year, month, day, hour, minute and
+/// second. `n` tells those of the same second apart.
+pub fn video_name([y, mo, d, h, mi, s]: [i32; 6], n: u32) -> String {
+    let again = if n < 2 { String::new() } else { format!("-{n}") };
+    format!("jshot-{y:04}-{mo:02}-{d:02}-{h:02}.{mi:02}.{s:02}{again}.mp4")
+}
+
+/// Whether a file may go to the Trash. Only a video with the very name jshot gave
+/// it: whoever renames one wants to keep it.
+pub fn is_outdated(name: &str, age: Duration) -> bool {
+    let Some(time) = name.strip_prefix("jshot-").and_then(|n| n.strip_suffix(".mp4")) else { return false };
+    let shape: String = time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    let again = shape.strip_prefix("0000-00-00-00.00.00");
+    let ours = again.is_some_and(|a| {
+        a.is_empty() || a.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b == b'0'))
+    });
+    ours && age > KEPT
+}
+
 /// `0:07`, `12:34`, `1:02:03`.
 pub fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
@@ -133,6 +156,29 @@ mod tests {
         let mut p = Presses::new();
         p.press(10.0, Now::Idle);
         assert_eq!(p.press(10.4, Now::Idle), Press::Snip, "somebody is just very quick");
+    }
+
+    #[test]
+    fn only_old_videos_of_ours_go() {
+        let day = Duration::from_secs(24 * 60 * 60);
+        let name = video_name([2026, 1, 2, 3, 4, 5], 1);
+        assert_eq!(name, "jshot-2026-01-02-03.04.05.mp4");
+        assert!(is_outdated(&name, day * 8));
+        assert!(is_outdated(&video_name([2026, 1, 2, 3, 4, 5], 12), day * 8));
+        assert!(!is_outdated(&name, day * 6));
+        for kept in [
+            "jshot-2026-01-02-03.04.05 login bug.mp4",
+            "login bug.mp4",
+            "jshot-2026-01-02-03.04.05.mov",
+            "jshot-2026-01-02-03.04.05-.mp4",
+            "jshot-2026-01-02-03.04.05-final.mp4",
+            "jshot-2026-01-02-03.04.05 2.mp4",
+            "my jshot-2026-01-02-03.04.05.mp4",
+            "jshot-.mp4",
+            "",
+        ] {
+            assert!(!is_outdated(kept, day * 1000), "{kept}");
+        }
     }
 
     #[test]

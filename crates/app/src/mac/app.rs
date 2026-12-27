@@ -147,6 +147,10 @@ pub fn set_menu_bar(on: bool) {
     ui::menu::refresh();
 }
 
+pub fn set_trash_videos(on: bool) {
+    save(Settings { trash_videos: on, ..settings() });
+}
+
 pub fn set_fade_bar(on: bool) {
     save(Settings { fade_bar: on, ..settings() });
 }
