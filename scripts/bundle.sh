@@ -42,10 +42,10 @@ if [ -f "$KEYCHAIN" ]; then
   trap restore EXIT
   security list-keychains -d user -s "${OLD[@]}" "$KEYCHAIN"
   HASH="$(security find-identity -p codesigning "$KEYCHAIN" | awk '/jshot Self-Signed/{print $2; exit}')"
-  codesign --force --options runtime -s "$HASH" --keychain "$KEYCHAIN" "$APP"
+  codesign --force --options runtime --entitlements packaging/jshot.entitlements -s "$HASH" --keychain "$KEYCHAIN" "$APP"
 else
   echo "warning: ad-hoc signature; run scripts/signing-identity.sh so permissions survive rebuilds" >&2
-  codesign --force -s - "$APP"
+  codesign --force --entitlements packaging/jshot.entitlements -s - "$APP"
 fi
 codesign --verify --strict "$APP"
 echo "$APP ($(du -sh "$APP" | cut -f1), $VERSION build $BUILD)"

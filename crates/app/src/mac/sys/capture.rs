@@ -24,7 +24,7 @@ pub enum Error {
 }
 
 impl Error {
-    fn new(e: *mut NSError) -> Error {
+    pub(super) fn new(e: *mut NSError) -> Error {
         match unsafe { e.as_ref() } {
             // SCStreamErrorUserDeclined
             Some(e) if e.code() == -3801 => Error::Permission,
@@ -34,14 +34,14 @@ impl Error {
     }
 }
 
-struct Sent<T>(T);
+pub(super) struct Sent<T>(pub T);
 unsafe impl<T> Send for Sent<T> {}
 
 /// Longer than any healthy capture. Without it a stuck system service would
 /// leave jshot waiting for ever.
-const TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(8);
 
-fn timed_out<E>(_: E) -> Error {
+pub(super) fn timed_out<E>(_: E) -> Error {
     Error::Failed("the system did not answer in time".into())
 }
 
@@ -77,6 +77,23 @@ impl Content {
         let display = self.display(id).ok_or_else(|| Error::Failed("that display is gone".into()))?;
         let none = NSArray::new();
         Ok(unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &none) })
+    }
+
+    /// The same without anything of ours, now or later, except the window `keep`.
+    pub(super) fn display_filter_without_us(&self, id: u32, keep: u32) -> Result<Retained<SCContentFilter>, Error> {
+        let display = self.display(id).ok_or_else(|| Error::Failed("that display is gone".into()))?;
+        let us = std::process::id() as i32;
+        let apps = unsafe { self.0.applications() };
+        let kept: Vec<_> = self.window(keep).into_iter().collect();
+        let ours: Vec<_> = apps.iter().filter(|a| unsafe { a.processID() } == us).collect();
+        Ok(unsafe {
+            SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &NSArray::from_retained_slice(&ours),
+                &NSArray::from_retained_slice(&kept),
+            )
+        })
     }
 }
 

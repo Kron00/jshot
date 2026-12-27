@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  A small, fast screenshot tool for macOS.<br>
-  Press a shortcut, select, and it is on your clipboard.
+  A small, fast screenshot and screen recording tool for macOS.<br>
+  Press a shortcut, and it is on your clipboard.
 </p>
 
 ## Why I built it
@@ -45,6 +45,26 @@ You can hide the menu bar icon there too. Open jshot again to get Settings back.
   <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow and a label drawn on a chart">
 </p>
 
+## Record the screen
+
+Press the shortcut **twice** to record the screen you are on, with your voice.
+Press it once more to stop. The video is on your clipboard, ready to paste into a
+chat, a ticket or an AI agent.
+
+This is made for showing a problem instead of describing it:
+
+- **Small files.** jshot has its own recorder, made for screens. A minute takes
+  about 0.5 MB while you type or talk, and about 9 MB while you scroll through code
+  without a break. For the same scrolling, the recorder built into macOS takes 280 MB.
+- **Sharp text.** Up to 2560 pixels wide, and more on larger displays. The quality
+  is set where text recognition still reads the smallest code.
+- **A clear voice.** The level sets itself, whether you whisper or shout. If the
+  microphone gives no sound, as on a MacBook with the lid closed, jshot tells you.
+- **Visible clicks.** Each one gets a ring, so that whoever watches knows what you
+  pressed.
+
+Videos are kept in `Movies/jshot`. You can turn your voice off in Settings.
+
 ## Install
 
 jshot needs macOS 14 or later, on Apple silicon or Intel.
@@ -57,15 +77,17 @@ jshot needs macOS 14 or later, on Apple silicon or Intel.
 jshot is not notarized by Apple yet, so macOS blocks the first launch. To allow it,
 go to System Settings → Privacy & Security and click **Open Anyway**.
 
-After that jshot keeps itself up to date.
+After that jshot keeps itself up to date. The first time you record, macOS asks
+whether jshot may use the microphone.
 
 ## Light and private
 
 - jshot is native Rust and AppKit: no web view, no background helpers. It
   is a 1 MB download and sits idle at about 12 MB of memory, or about 30 MB
-  once you have used the editor.
-- Captures go to your clipboard and nowhere else. The only thing jshot sends over
-  the network is a check for updates, and you can turn that off.
+  while it records or once you have used the editor.
+- Screenshots go to your clipboard and nowhere else. Videos also go to your Movies
+  folder. The only thing jshot sends over the network is a check for updates, and
+  you can turn that off.
 
 ## Build it yourself
 

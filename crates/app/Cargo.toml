@@ -1,6 +1,6 @@
 [package]
 name = "jshot"
-description = "A small, fast screenshot tool for macOS"
+description = "A small, fast screenshot and screen recording tool for macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,12 +13,18 @@ jshot-core = { path = "../core" }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AudioQueue", "AudioConverter", "objc2-core-audio-types", "objc2-core-foundation"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "CMSync", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 objc2-quartz-core = "0.3"
 objc2-screen-capture-kit = "0.3"
 objc2-security = "0.3"
 objc2-service-management = "0.3"
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTCompressionSession", "VTCompressionProperties", "VTSession", "VTErrors", "objc2-core-media", "objc2-core-video"] }
 block2 = "0.6"
 dispatch2 = "0.3"
 libc = "0.2"

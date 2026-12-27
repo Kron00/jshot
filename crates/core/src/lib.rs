@@ -13,9 +13,12 @@ pub mod hotkey;
 pub mod install;
 pub mod layout;
 pub mod markup;
+pub mod mp4;
+pub mod recording;
 pub mod selection;
 pub mod settings;
 pub mod update;
+pub mod voice;
 
 pub use bitmap::{Bitmap, IRect};
 pub use color::Color;

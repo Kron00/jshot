@@ -50,6 +50,7 @@ unsafe extern "C" {
         out_size: *mut usize,
         out: *mut c_void,
     ) -> i32;
+    fn GetEventTime(event: *mut c_void) -> f64;
 }
 
 const fn code(s: &[u8; 4]) -> u32 {
@@ -72,7 +73,7 @@ const SLOTS: [Slot; 3] = [Slot::Snip, Slot::Copy, Slot::CopyAlt];
 
 struct State {
     keys: [*mut c_void; SLOTS.len()],
-    pressed: Option<fn(Slot)>,
+    pressed: Option<fn(Slot, f64)>,
 }
 
 thread_local! {
@@ -87,13 +88,14 @@ extern "C" fn handler(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32
     // Copied out first: the callback may change shortcuts.
     let pressed = STATE.with_borrow(|s| s.pressed);
     if let (0, Some(f), Some(slot)) = (r, pressed, SLOTS.get(id.id as usize)) {
-        f(*slot);
+        f(*slot, unsafe { GetEventTime(event) });
     }
     0
 }
 
-/// Installs the handler. Call once, on the main thread.
-pub fn start(pressed: fn(Slot)) {
+/// Installs the handler. Call once, on the main thread. It also gets the time the
+/// key went down, in seconds since the Mac started: we may have been busy since.
+pub fn start(pressed: fn(Slot, f64)) {
     STATE.with_borrow_mut(|s| s.pressed = Some(pressed));
     let kind = EventTypeSpec { class: code(b"keyb"), kind: 5 }; // kEventHotKeyPressed
     unsafe { InstallEventHandler(GetApplicationEventTarget(), handler, 1, &kind, null_mut(), null_mut()) };
