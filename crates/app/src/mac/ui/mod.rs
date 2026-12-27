@@ -4,6 +4,7 @@ pub mod editor;
 pub mod menu;
 pub mod overlay;
 pub mod popup;
+pub mod recorder;
 pub mod settings;
 
 use super::sys;

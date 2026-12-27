@@ -4,6 +4,7 @@ use super::{after, button, editor, floating, frame, label, overlay, symbol, sys}
 use crate::mac::app;
 use block2::RcBlock;
 use jshot_core::hotkey::Hotkey;
+use jshot_core::recording::{clock, file_size};
 use jshot_core::{Bitmap, Point, Rect, Size, layout};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -11,23 +12,34 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Instant;
 use sys::hotkeys::{self, Slot};
+use sys::record::Video;
 
 /// How long the popup stays, in milliseconds.
 const STAYS: u64 = 3000;
 /// How long it stays once a pointer that moved over it has come to rest.
 const RESTS: u64 = 1500;
 
+/// What the popup is about.
+enum Copied {
+    /// Gone once it was copied again.
+    Snip(Option<Arc<Bitmap>>),
+    Video(PathBuf),
+}
+
 struct Popup {
     panel: Retained<Panel>,
-    edit: Retained<NSButton>,
+    /// Edit for a snip, Show for a video.
+    action: Retained<NSButton>,
     clicks: [Option<Retained<AnyObject>>; 2],
-    snip: Option<Arc<Bitmap>>,
+    copied: Copied,
     status: Retained<NSTextField>,
-    key: Retained<NSTextField>,
+    /// The shortcut of a snip, the length and size of a video.
+    detail: Retained<NSTextField>,
     screen: u32,
     shown: Instant,
 }
@@ -54,12 +66,21 @@ define_class!(
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_key(&self) -> bool { false }
 
-        #[unsafe(method(edit:))]
-        fn edit(&self, _: &AnyObject) {
-            if let Some(b) = OPEN.with_borrow(|s| s.as_ref().and_then(|p| p.snip.clone())) {
-                editor::open(self.mtm(), b);
-                close(self.mtm());
+        #[unsafe(method(act:))]
+        fn act(&self, _: &AnyObject) {
+            let mtm = self.mtm();
+            // Copied out first: opening the editor may look at the popup.
+            let (snip, file) = OPEN.with_borrow(|s| match s.as_ref().map(|p| &p.copied) {
+                Some(Copied::Snip(b)) => (b.clone(), None),
+                Some(Copied::Video(f)) => (None, Some(f.clone())),
+                None => (None, None),
+            });
+            match (snip, file) {
+                (Some(b), _) => editor::open(mtm, b),
+                (_, Some(f)) => sys::show_in_finder(&f),
+                _ => return,
             }
+            close(mtm);
         }
 
         #[unsafe(method(otherApp:))]
@@ -67,7 +88,7 @@ define_class!(
     }
 );
 
-/// Closes the popup on any click that is not on Edit. Watching the mouse needs
+/// Closes the popup on any click that is not on its button. Watching the mouse needs
 /// no permission, unlike watching the keyboard.
 fn watch_clicks(shown: Instant) -> [Option<Retained<AnyObject>>; 2] {
     let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
@@ -76,7 +97,7 @@ fn watch_clicks(shown: Instant) -> [Option<Retained<AnyObject>>; 2] {
     let elsewhere = RcBlock::new(move |_: NonNull<NSEvent>| leave());
     let ours = RcBlock::new(move |e: NonNull<NSEvent>| {
         // Safety: AppKit passes a live event.
-        if !on_edit(unsafe { e.as_ref() }) {
+        if !on_button(unsafe { e.as_ref() }) {
             leave();
         }
         e.as_ptr()
@@ -88,16 +109,16 @@ fn watch_clicks(shown: Instant) -> [Option<Retained<AnyObject>>; 2] {
     ]
 }
 
-fn on_edit(e: &NSEvent) -> bool {
+fn on_button(e: &NSEvent) -> bool {
     OPEN.with_borrow(|s| {
         s.as_ref().is_some_and(|p| {
-            let at = p.edit.convertPoint_fromView(e.locationInWindow(), None);
-            e.windowNumber() == p.panel.windowNumber() && p.edit.mouse_inRect(at, p.edit.bounds())
+            let at = p.action.convertPoint_fromView(e.locationInWindow(), None);
+            e.windowNumber() == p.panel.windowNumber() && p.action.mouse_inRect(at, p.action.bounds())
         })
     })
 }
 
-fn surface(panel: &NSPanel) -> Retained<NSView> {
+pub(super) fn surface(panel: &NSPanel) -> Retained<NSView> {
     let mtm = panel.mtm();
     let bounds = panel.contentView().unwrap().bounds();
     let content = NSView::initWithFrame(NSView::alloc(mtm), bounds);
@@ -127,19 +148,41 @@ fn surface(panel: &NSPanel) -> Retained<NSView> {
     content
 }
 
+/// Offers to edit the snip that was just copied.
 pub fn show(mtm: MainThreadMarker, snip: Arc<Bitmap>, near: Rect) {
+    let text = ["Copied", "⌘C", "Edit"];
+    let Some(detail) = open(mtm, near, Copied::Snip(Some(snip)), text, [50.0, 32.0, 71.0]) else { return };
+    detail.setAccessibilityLabel(Some(ns_string!("Command C to copy again")));
+    detail.setHidden(!hotkeys::set(Slot::Copy, Hotkey::parse("cmd+c")));
+    hotkeys::set(Slot::CopyAlt, Hotkey::parse("ctrl+c"));
+}
+
+/// Says that the video is ready to paste, and offers to show its file.
+pub fn show_video(mtm: MainThreadMarker, video: &Video, near: Rect) {
+    let detail = format!("{}  ·  {}", clock(video.seconds), file_size(video.bytes));
+    open(mtm, near, Copied::Video(video.file.clone()), ["Video copied", &detail, "Show"], [86.0, 112.0, 71.0]);
+}
+
+/// Shows a popup with a tick, a status, a detail and a button. Returns the detail.
+fn open(
+    mtm: MainThreadMarker,
+    near: Rect,
+    copied: Copied,
+    [status, detail, action]: [&str; 3],
+    widths: [f64; 3],
+) -> Option<Retained<NSTextField>> {
     close(mtm);
-    let Some(screen) = sys::screens(mtm).into_iter().max_by(|a, b| {
+    let screen = sys::screens(mtm).into_iter().max_by(|a, b| {
         let overlap = |s: &sys::Screen| {
             let r = near.intersect(&s.frame);
             r.w * r.h
         };
         overlap(a).total_cmp(&overlap(b))
-    }) else {
-        return;
-    };
+    })?;
     let visible = sys::ns_screen(screen.id, mtm).map_or(screen.frame, |s| sys::from_ns(s.visibleFrame(), mtm));
-    let area = layout::popup(near, visible, Size { w: 206.0, h: 46.0 });
+    let detail_x = 38.0 + widths[0] + 2.0;
+    let action_x = detail_x + widths[1] + 5.0;
+    let area = layout::popup(near, visible, Size { w: action_x + widths[2] + 8.0, h: 46.0 });
     let panel: Retained<Panel> = unsafe {
         msg_send![Panel::alloc(mtm),
         initWithContentRect: sys::to_ns(&area, mtm), styleMask: NSWindowStyleMask::NonactivatingPanel,
@@ -155,14 +198,11 @@ pub fn show(mtm: MainThreadMarker, snip: Arc<Bitmap>, near: Rect) {
     tick.setContentTintColor(Some(&NSColor::systemGreenColor()));
     tick.setFrame(frame(14.0, 13.0, 19.0, 20.0));
     content.addSubview(&tick);
-    let status = label(&content, "Copied", frame(38.0, 13.0, 50.0, 20.0));
-    let key = label(&content, "⌘C", frame(90.0, 13.0, 32.0, 20.0));
-    key.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    key.setAccessibilityLabel(Some(ns_string!("Command C to copy again")));
-    let edit = button(&content, "Edit", frame(127.0, 7.0, 71.0, 32.0), &panel, sel!(edit:));
+    let status = label(&content, status, frame(38.0, 13.0, widths[0], 20.0));
+    let detail = label(&content, detail, frame(detail_x, 13.0, widths[1], 20.0));
+    detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let action = button(&content, action, frame(action_x, 7.0, widths[2], 32.0), &panel, sel!(act:));
     panel.orderFrontRegardless();
-    key.setHidden(!hotkeys::set(Slot::Copy, Hotkey::parse("cmd+c")));
-    hotkeys::set(Slot::CopyAlt, Hotkey::parse("ctrl+c"));
     let shown = Instant::now();
     // Command-Tab and the Dock switch apps without a click the monitors see.
     unsafe {
@@ -174,12 +214,13 @@ pub fn show(mtm: MainThreadMarker, snip: Arc<Bitmap>, near: Rect) {
         );
     }
     let clicks = watch_clicks(shown);
-    OPEN.set(Some(Popup { panel, edit, clicks, snip: Some(snip), status, key, screen: screen.id, shown }));
+    OPEN.set(Some(Popup { panel, action, clicks, copied, status, detail: detail.clone(), screen: screen.id, shown }));
     let pointer = sys::pointer(mtm);
     after(STAYS, move |mtm| expire(mtm, shown, pointer));
+    Some(detail)
 }
 
-/// A pointer on its way to Edit keeps the popup open. One that only rests there
+/// A pointer on its way to the button keeps the popup open. One that only rests there
 /// does not: the popup often appears right under it.
 fn expire(mtm: MainThreadMarker, shown: Instant, before: Point) {
     if let Some(bounds) = OPEN.with_borrow(|s| s.as_ref().filter(|p| p.shown == shown).map(|p| p.panel.frame())) {
@@ -202,8 +243,9 @@ fn close_if(mtm: MainThreadMarker, shown: Instant) {
 pub fn copy(mtm: MainThreadMarker) {
     let Some((snip, shown)) = OPEN.with_borrow_mut(|s| {
         let p = s.as_mut()?;
-        let snip = p.snip.take()?;
-        p.key.setHidden(true);
+        let Copied::Snip(snip) = &mut p.copied else { return None };
+        let snip = snip.take()?;
+        p.detail.setHidden(true);
         p.status.setFrame(frame(38.0, 13.0, 91.0, 20.0));
         p.status.setStringValue(ns_string!("Copied again"));
         Some((snip, p.shown))

@@ -14,6 +14,8 @@ pub struct Settings {
     pub auto_update: bool,
     /// Show the icon in the menu bar. Without it, opening jshot again shows Settings.
     pub menu_bar: bool,
+    /// Record the microphone along with the screen.
+    pub voice: bool,
 }
 
 impl Default for Settings {
@@ -23,6 +25,7 @@ impl Default for Settings {
             offer_edit: false,
             auto_update: true,
             menu_bar: true,
+            voice: true,
         }
     }
 }
@@ -51,14 +54,14 @@ mod tests {
     #[test]
     fn round_trips() {
         let hotkey = Hotkey::parse("ctrl+opt+s").unwrap();
-        let s = Settings { hotkey, offer_edit: true, auto_update: false, menu_bar: false };
+        let s = Settings { hotkey, offer_edit: true, auto_update: false, menu_bar: false, voice: false };
         assert_eq!(Settings::from_json(&s.to_json()), s);
     }
 
     #[test]
-    fn files_from_older_versions_keep_the_icon() {
+    fn files_from_older_versions_get_the_new_defaults() {
         let s = Settings::from_json(r#"{"hotkey": "cmd+shift+2", "offer_edit": true, "auto_update": false}"#);
-        assert!(s.menu_bar && s.offer_edit && !s.auto_update);
+        assert!(s.menu_bar && s.voice && s.offer_edit && !s.auto_update);
     }
 
     #[test]

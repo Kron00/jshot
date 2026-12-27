@@ -5,16 +5,22 @@ pub mod hotkeys;
 pub mod image;
 pub mod pasteboard;
 pub mod permissions;
+pub mod record;
 pub mod render;
 pub mod self_test;
 
 use dispatch2::DispatchQueue;
 use jshot_core::geometry::{Point, Rect, pt, rect};
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSEvent, NSScreen, NSWorkspace};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString, NSURL, ns_string};
-use std::path::PathBuf;
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect, NSString, NSURL, ns_string,
+};
+use std::path::{Path, PathBuf};
+use std::ptr::null_mut;
 
 /// Lets a value cross threads. Only for values that are handed over whole, and
 /// for main-thread callbacks that a worker carries but never calls.
@@ -98,7 +104,7 @@ pub fn screens(mtm: MainThreadMarker) -> Vec<Screen> {
 }
 
 /// The AppKit screen for one of ours, for placing windows.
-pub fn ns_screen(id: u32, mtm: MainThreadMarker) -> Option<objc2::rc::Retained<NSScreen>> {
+pub fn ns_screen(id: u32, mtm: MainThreadMarker) -> Option<Retained<NSScreen>> {
     NSScreen::screens(mtm).iter().find(|s| {
         let n = s.deviceDescription().objectForKey(ns_string!("NSScreenNumber"));
         n.and_then(|n| n.downcast::<NSNumber>().ok()).is_some_and(|n| n.unsignedIntValue() == id)
@@ -112,8 +118,45 @@ pub fn settings_file() -> PathBuf {
     dir.join("settings.json")
 }
 
+/// A new file in the Movies folder for a recording that starts now. The name has
+/// no spaces, so that the path can go straight into a terminal or a prompt.
+pub fn new_video_file() -> std::io::Result<PathBuf> {
+    let dir = std::env::home_dir().unwrap_or_else(|| "/".into()).join("Movies/jshot");
+    std::fs::create_dir_all(&dir)?;
+    let mut t: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&libc::time(null_mut()), &mut t) };
+    let (y, mo, d) = (t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+    let name = format!("jshot-{y}-{mo:02}-{d:02}-{:02}.{:02}.{:02}", t.tm_hour, t.tm_min, t.tm_sec);
+    let file = |n: u32| dir.join(if n < 2 { format!("{name}.mp4") } else { format!("{name}-{n}.mp4") });
+    Ok((1..).map(file).find(|f| !f.exists()).expect("a free name"))
+}
+
+pub fn show_in_finder(file: &Path) {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));
+    NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+}
+
 pub fn open_url(url: &str) -> bool {
     NSURL::URLWithString(&NSString::from_str(url)).is_some_and(|u| NSWorkspace::sharedWorkspace().openURL(&u))
+}
+
+// ---- Staying awake -------------------------------------------------------
+
+/// Keeps the display on, for as long as it lives.
+pub struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl Awake {
+    pub fn new(why: &str) -> Awake {
+        let options = NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
+        Awake(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &NSString::from_str(why)))
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // Safety: this came from `beginActivityWithOptions_reason`.
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
 }
 
 // ---- Memory --------------------------------------------------------------
@@ -125,6 +168,6 @@ unsafe extern "C" {
 /// Gives freed memory back to the system. Call after closing something big.
 pub fn trim_memory() {
     DispatchQueue::main().exec_async(|| {
-        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        unsafe { malloc_zone_pressure_relief(null_mut(), 0) };
     });
 }

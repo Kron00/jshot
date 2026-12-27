@@ -183,6 +183,32 @@ pub fn show(mtm: MainThreadMarker, frozen: Frozen, done: impl FnOnce(Frozen, Opt
     CATransaction::flush();
 }
 
+/// Closes the overlay as if the user had pressed Escape.
+pub fn cancel(mtm: MainThreadMarker) {
+    end(mtm, None);
+}
+
+fn end(mtm: MainThreadMarker, target: Option<Target>) {
+    let Some(Session { frozen, displays, done, .. }) = ACTIVE.take() else { return };
+    NSCursor::crosshairCursor().pop();
+    without_animation(|| {
+        for d in displays {
+            d.panel.orderOut(None);
+            unsafe { d.base.setContents(None) };
+        }
+    });
+    let area = match target {
+        Some(Target::Screen(i)) => Some(frozen.frames[i].screen.frame),
+        Some(Target::Area(r)) => Some(r),
+        Some(Target::Window(id)) => frozen.windows.iter().find(|w| w.id == id).map(|w| w.frame),
+        None => None,
+    };
+    done(frozen, target);
+    if let Some(r) = area {
+        confirm(mtm, r);
+    }
+}
+
 fn handle(e: &NSEvent, mtm: MainThreadMarker) -> bool {
     let mut finish = None;
     let handled = ACTIVE.with_borrow_mut(|session| {
@@ -231,24 +257,7 @@ fn handle(e: &NSEvent, mtm: MainThreadMarker) -> bool {
         true
     });
     if let Some(target) = finish {
-        let Session { frozen, displays, done, .. } = ACTIVE.take().unwrap();
-        NSCursor::crosshairCursor().pop();
-        without_animation(|| {
-            for d in displays {
-                d.panel.orderOut(None);
-                unsafe { d.base.setContents(None) };
-            }
-        });
-        let area = match target {
-            Some(Target::Screen(i)) => Some(frozen.frames[i].screen.frame),
-            Some(Target::Area(r)) => Some(r),
-            Some(Target::Window(id)) => frozen.windows.iter().find(|w| w.id == id).map(|w| w.frame),
-            None => None,
-        };
-        done(frozen, target);
-        if let Some(r) = area {
-            confirm(mtm, r);
-        }
+        end(mtm, target);
     }
     handled
 }

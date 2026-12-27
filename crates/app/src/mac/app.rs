@@ -2,14 +2,15 @@
 
 use super::sys::capture::{self, Frozen};
 use super::sys::{self, hotkeys, in_background, pasteboard, permissions};
-use super::{install, ui, updates};
+use super::{install, record, ui, updates};
 use jshot_core::hotkey::Hotkey;
+use jshot_core::recording::{Now, Press, Presses};
 use jshot_core::selection::Target;
 use jshot_core::settings::Settings;
 use jshot_core::{Bitmap, Rect};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::{Cell, RefCell};
@@ -20,6 +21,9 @@ thread_local! {
     static SETTINGS: RefCell<Settings> = RefCell::new(Settings::default());
     /// A snip is between its hotkey and the clipboard. A second press is ignored.
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// The snip was called off while the screens were still freezing.
+    static DROPPED: Cell<bool> = const { Cell::new(false) };
+    static PRESSES: RefCell<Presses> = const { RefCell::new(Presses::new()) };
 }
 
 define_class!(
@@ -41,6 +45,17 @@ define_class!(
         fn reopened(&self, _: &NSApplication, _: bool) -> bool {
             ui::settings::show(self.mtm());
             false
+        }
+
+        /// A recording is saved before jshot goes.
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn may_quit(&self, app: &NSApplication) -> NSApplicationTerminateReply {
+            let app = app.retain();
+            if record::finish_then(self.mtm(), move || app.replyToApplicationShouldTerminate(true)) {
+                NSApplicationTerminateReply::TerminateLater
+            } else {
+                NSApplicationTerminateReply::TerminateNow
+            }
         }
 
         #[unsafe(method(applicationWillTerminate:))]
@@ -66,10 +81,10 @@ fn started(mtm: MainThreadMarker) {
     let first_run = saved.is_err();
     SETTINGS.set(saved.map_or_else(|_| Settings::default(), |s| Settings::from_json(&s)));
     ui::menu::install(mtm);
-    hotkeys::start(|slot| {
+    hotkeys::start(|slot, at| {
         let mtm = MainThreadMarker::new().unwrap();
         match slot {
-            hotkeys::Slot::Snip => snip(mtm),
+            hotkeys::Slot::Snip => pressed(mtm, at),
             hotkeys::Slot::Copy | hotkeys::Slot::CopyAlt => ui::popup::copy(mtm),
         }
     });
@@ -85,7 +100,7 @@ fn started(mtm: MainThreadMarker) {
 
 /// Whether nothing is going on, so that an update may restart jshot.
 pub fn is_idle() -> bool {
-    !BUSY.get() && ui::is_idle()
+    !BUSY.get() && record::is_off() && ui::is_idle()
 }
 
 // ---- Settings ------------------------------------------------------------
@@ -130,14 +145,48 @@ pub fn set_menu_bar(on: bool) {
     ui::menu::refresh();
 }
 
+pub fn set_voice(on: bool) {
+    save(Settings { voice: on, ..settings() });
+}
+
 pub fn set_auto_update(on: bool) {
     save(Settings { auto_update: on, ..settings() });
+}
+
+// ---- The shortcut --------------------------------------------------------
+
+/// One press snips. Two quick ones record the screen instead, and the next one
+/// stops that. The snip starts at the first press, so it never waits to see
+/// whether a second one comes.
+fn pressed(mtm: MainThreadMarker, at: f64) {
+    let now = match () {
+        _ if record::active() => Now::Recording,
+        _ if BUSY.get() => Now::Snipping,
+        _ => Now::Idle,
+    };
+    match PRESSES.with_borrow_mut(|p| p.press(at, now, record::available())) {
+        Press::Snip => snip(mtm),
+        Press::Record => {
+            drop_snip(mtm);
+            record::start(mtm);
+        }
+        Press::Stop => record::stop(mtm),
+        Press::Nothing => {}
+    }
+}
+
+fn drop_snip(mtm: MainThreadMarker) {
+    if ui::overlay::visible() {
+        ui::overlay::cancel(mtm);
+    } else {
+        DROPPED.set(BUSY.get());
+    }
 }
 
 // ---- Snip ----------------------------------------------------------------
 
 /// Set `JSHOT_TRACE=1` to print how long each step takes.
-fn trace(what: &str, since: Instant) {
+pub fn trace(what: &str, since: Instant) {
     if std::env::var_os("JSHOT_TRACE").is_some() {
         eprintln!("jshot: {what} {:.1} ms", since.elapsed().as_secs_f64() * 1000.0);
     }
@@ -152,12 +201,14 @@ pub fn snip(mtm: MainThreadMarker) {
         return ui::settings::show(mtm);
     }
     BUSY.set(true);
+    DROPPED.set(false);
     ui::popup::close(mtm);
     let start = Instant::now();
     let screens = sys::screens(mtm);
     in_background(
         move || capture::freeze(&screens),
         move |frozen| match frozen {
+            _ if DROPPED.take() => done(),
             Ok(f) => {
                 trace("frozen", start);
                 ui::overlay::show(mtm, f, move |f, target| picked(mtm, f, target));

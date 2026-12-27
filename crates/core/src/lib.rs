@@ -13,6 +13,7 @@ pub mod hotkey;
 pub mod install;
 pub mod layout;
 pub mod markup;
+pub mod recording;
 pub mod selection;
 pub mod settings;
 pub mod update;

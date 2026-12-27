@@ -1,6 +1,7 @@
-//! The menu bar item, which can be hidden, and the menus behind the shortcuts.
+//! The menu bar item, which can be hidden and counts during a recording, and the menus behind the shortcuts.
 use super::{settings, symbol, sys};
-use crate::mac::app;
+use crate::mac::{app, record};
+use jshot_core::recording::clock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -21,6 +22,14 @@ define_class!(
             sys::on_main(app::snip);
         }
 
+        #[unsafe(method(record:))]
+        fn record(&self, _: &AnyObject) {
+            sys::on_main(record::start);
+        }
+
+        #[unsafe(method(stop:))]
+        fn stop(&self, _: &AnyObject) { record::stop(self.mtm()); }
+
         #[unsafe(method(settings:))]
         fn settings(&self, _: &AnyObject) { settings::show(self.mtm()); }
     }
@@ -30,7 +39,7 @@ struct Menu {
     /// In the menu bar while this is there.
     icon: RefCell<Option<Retained<NSStatusItem>>>,
     menu: Retained<NSMenu>,
-    _commands: Retained<Commands>,
+    commands: Retained<Commands>,
     snip: Retained<NSMenuItem>,
 }
 
@@ -40,12 +49,35 @@ thread_local! {
 
 fn icon(menu: &NSMenu) -> Retained<NSStatusItem> {
     let icon = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(button) = icon.button(menu.mtm()) {
-        button.setImage(Some(&symbol("viewfinder", "jshot")));
-        button.setAccessibilityLabel(Some(ns_string!("jshot")));
-    }
     icon.setMenu(Some(menu));
     icon
+}
+
+/// The usual icon with its menu or, during a recording, its length. Then a click
+/// stops it.
+fn dress(icon: &NSStatusItem, menu: &Menu, recording: Option<f64>) {
+    let Some(button) = icon.button(menu.menu.mtm()) else { return };
+    let Some(seconds) = recording else {
+        icon.setMenu(Some(&menu.menu));
+        button.setImage(Some(&symbol("viewfinder", "jshot")));
+        button.setTitle(ns_string!(""));
+        button.setAccessibilityLabel(Some(ns_string!("jshot")));
+        return;
+    };
+    if icon.menu(menu.menu.mtm()).is_some() {
+        icon.setMenu(None);
+        let red = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::systemRedColor());
+        let stop = symbol("stop.circle.fill", "Stop recording").imageWithSymbolConfiguration(&red);
+        button.setImage(stop.as_deref());
+        button.setImagePosition(NSCellImagePosition::ImageLeading);
+        button.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(0.0, unsafe { NSFontWeightRegular })));
+        button.setAccessibilityLabel(Some(ns_string!("Stop recording")));
+        unsafe {
+            button.setTarget(Some(&menu.commands));
+            button.setAction(Some(sel!(stop:)));
+        }
+    }
+    button.setTitle(&NSString::from_str(&clock(seconds)));
 }
 
 /// Brings the menu bar in line with the settings.
@@ -53,12 +85,14 @@ pub fn refresh() {
     MENU.with(|menu| {
         let Some(menu) = menu.get() else { return };
         let mut shown = menu.icon.borrow_mut();
-        if !app::settings().menu_bar {
+        let recording = record::elapsed();
+        // A recording always shows, or nobody would know that it runs.
+        if !app::settings().menu_bar && recording.is_none() {
             if let Some(old) = shown.take() {
                 NSStatusBar::systemStatusBar().removeStatusItem(&old);
             }
-        } else if shown.is_none() {
-            *shown = Some(icon(&menu.menu));
+        } else {
+            dress(shown.get_or_insert_with(|| icon(&menu.menu)), menu, recording);
         }
         let key = app::settings().hotkey;
         let cap = *key.caps().last().unwrap();
@@ -110,6 +144,11 @@ pub fn install(mtm: MainThreadMarker) {
     let menu = NSMenu::new(mtm);
     let snip = item(&menu, "Snip", sel!(snip:), "");
     unsafe { snip.setTarget(Some(&commands)) };
+    if record::available() {
+        let record = item(&menu, "Record Screen", sel!(record:), "");
+        unsafe { record.setTarget(Some(&commands)) };
+        record.setToolTip(Some(ns_string!("Or press the snip shortcut twice")));
+    }
     let main = NSMenu::new(mtm);
     let application = submenu(&main, "jshot");
     for m in [&menu, &application] {
@@ -132,7 +171,7 @@ pub fn install(mtm: MainThreadMarker) {
     item(&edit, "Select All", sel!(selectAll:), "a");
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
     MENU.with(|cell| {
-        cell.get_or_init(|| Menu { icon: RefCell::new(None), menu, _commands: commands, snip });
+        cell.get_or_init(|| Menu { icon: RefCell::new(None), menu, commands, snip });
     });
     refresh();
 }
