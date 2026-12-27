@@ -86,9 +86,11 @@ fn dress(icon: &NSStatusItem, menu: &Menu, recording: Option<f64>) {
         button.setToolTip(Some(ns_string!("Click to stop recording")));
     }
     let time = clock(seconds);
-    let title = if paused { format!("Paused {time}") } else { time };
+    let title = if paused { format!("Paused {time}") } else { time.clone() };
+    let spoken =
+        if paused { format!("Stop recording, paused at {time}") } else { format!("Stop recording, {time} elapsed") };
     button.setTitle(&NSString::from_str(&title));
-    button.setAccessibilityLabel(Some(&NSString::from_str(&format!("Stop recording, {title} elapsed"))));
+    button.setAccessibilityLabel(Some(&NSString::from_str(&spoken)));
 }
 
 /// Brings the menu bar in line with the settings.
@@ -163,7 +165,7 @@ fn submenu(main: &NSMenu, title: &str) -> Retained<NSMenu> {
 pub fn install(mtm: MainThreadMarker) {
     let commands: Retained<Commands> = unsafe { msg_send![Commands::alloc(mtm), init] };
     let menu = NSMenu::new(mtm);
-    let snip = item(&menu, "Snip", sel!(snip:), "");
+    let snip = item(&menu, "Take Screenshot", sel!(snip:), "");
     unsafe { snip.setTarget(Some(&commands)) };
     let record = item(&menu, "Record Screen", sel!(record:), "");
     unsafe { record.setTarget(Some(&commands)) };

@@ -41,7 +41,7 @@ pub fn newer(json: &str, current: &str) -> Result<Option<Update>, String> {
         name: String,
         browser_download_url: String,
     }
-    let r: Release = serde_json::from_str(json).map_err(|_| "GitHub sent an answer jshot cannot read")?;
+    let r: Release = serde_json::from_str(json).map_err(|_| "Couldn’t read the release info from GitHub.")?;
     let (Some(version), Some(now)) = (Version::parse(&r.tag_name), Version::parse(current)) else {
         return Ok(None);
     };

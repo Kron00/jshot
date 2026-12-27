@@ -77,7 +77,7 @@ unsafe extern "C-unwind" fn encoded(
     sink.inside.fetch_sub(1, Ordering::Release);
     let Some(sample) = (unsafe { sample.as_ref() }) else {
         if status != 0 {
-            sink.output.fail(Error::Failed(format!("the video encoder failed ({status})")));
+            sink.output.fail(Error::Failed(format!("Video encoding failed, error {status}.")));
         }
         return;
     };
@@ -94,7 +94,7 @@ unsafe extern "C-unwind" fn encoded(
         sink.output.write(|movie| {
             let first = !movie.has_video();
             if first {
-                let config = config(sample).ok_or(std::io::Error::other("no video configuration"))?;
+                let config = config(sample).ok_or(std::io::Error::other("Missing video configuration."))?;
                 let (width, height) = (sink.size.0 as u16, sink.size.1 as u16);
                 movie.set_video(Video { width, height, config });
             }
@@ -150,7 +150,7 @@ impl Session {
             )
         };
         let Some(session) = NonNull::new(session).filter(|_| status == 0) else {
-            return Err(Error::Failed(format!("no video encoder ({status})")));
+            return Err(Error::Failed(format!("Couldn’t start the video encoder, error {status}.")));
         };
         let s = Session { session: unsafe { CFRetained::from_raw(session) }, sink };
         // An older chip may not know all of these. It still makes a good video without.
@@ -187,7 +187,7 @@ impl Session {
         if status != 0 {
             self.sink.inside.fetch_sub(1, Ordering::Relaxed);
             // Better to stop and save than to go on without a picture.
-            self.sink.output.fail(Error::Failed(format!("the video encoder failed ({status})")));
+            self.sink.output.fail(Error::Failed(format!("Video encoding failed, error {status}.")));
         }
     }
 

@@ -44,15 +44,15 @@ pub fn hand_over(mtm: MainThreadMarker) -> bool {
         (Start::Here, _) => false,
         (Start::Installed, Some(there)) => updates::relaunch(mtm, &there, &[MOVED]),
         (_, there) => {
-            let replaces = version.map(|v| format!(" This replaces version {v}, which is there now."));
-            let text = format!("jshot can only keep itself up to date there.{}", replaces.unwrap_or_default());
-            if !ui::ask(mtm, "Move jshot to your Applications folder?", &text, "Move to Applications") {
+            let replaces = version.map(|v| format!(" This replaces version {v}."));
+            let text = format!("jshot needs to be in Applications to update itself.{}", replaces.unwrap_or_default());
+            if !ui::ask(mtm, "Move jshot to Applications?", &text, "Move to Applications") {
                 return false;
             }
             match move_to_applications(&here, there, id.as_deref().unwrap_or_default()) {
                 Ok(app) => updates::relaunch(mtm, &app, &[MOVED]),
                 Err(e) => {
-                    ui::alert(mtm, "jshot could not be moved", &e);
+                    ui::alert(mtm, "Couldn’t move jshot", &e);
                     false
                 }
             }
@@ -90,7 +90,7 @@ fn move_to_applications(here: &Path, there: Option<PathBuf>, id: &str) -> Result
         Some(app) => (updates::Stage::new(app.parent().unwrap())?, app),
         None => {
             // People without an administrator account cannot write to the first one.
-            let mut last = Err("there is no Applications folder".into());
+            let mut last = Err("Couldn’t find an Applications folder.".into());
             for f in folders() {
                 let _ = std::fs::create_dir(&f);
                 last = updates::Stage::new(&f).map(|s| (s, f.join("jshot.app")));
@@ -124,7 +124,7 @@ fn quit_others(id: &str) -> Result<(), String> {
             unsafe { libc::kill(app.processIdentifier(), 0) != 0 }
         });
         if !gone {
-            return Err("Another jshot is running. Quit it, then open this one again.".into());
+            return Err("Another copy of jshot is running. Quit it and try again.".into());
         }
     }
     Ok(())

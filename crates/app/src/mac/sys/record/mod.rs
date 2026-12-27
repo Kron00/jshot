@@ -223,7 +223,7 @@ impl Recording {
         drop(voice);
         self.encoder.finish();
         let movie = self.switch.output.movie.lock().unwrap().take();
-        let done = movie.ok_or(Error::Failed("the file is gone".into()))?.finish(end);
+        let done = movie.ok_or(Error::Failed("The recording file is missing.".into()))?.finish(end);
         let failed = self.events.try_iter().find_map(|e| if let Event::Failed(e) = e { Some(e) } else { None });
         match (done, failed) {
             (Ok((seconds, bytes)), _) => Ok(Video { file: self.file, seconds, bytes, silent }),

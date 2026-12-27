@@ -1,22 +1,12 @@
 # Security
 
-Please report security problems privately, through
-[GitHub's private reporting form](https://github.com/Kron00/jshot/security/advisories/new),
-not in a public issue. Only the latest release gets fixes.
+Report security issues privately through [GitHub's private advisory form](https://github.com/Kron00/jshot/security/advisories/new) instead of opening a public issue. Only the latest release receives fixes.
 
-What jshot does, for anyone checking:
+## Permissions and data
 
-- It needs one permission, Screen Recording. It captures only when you press the
-  shortcut or choose Snip or Record Screen from the menu.
-- The microphone is optional. It is on only during a recording, and only if the
-  voice switch in Settings is on. In a pause it is off, not just muted. While a
-  recording runs, the menu bar shows it, even if the jshot icon is hidden.
-- Screenshots go to your clipboard. They are never written to disk or sent anywhere.
-- Videos go to `Movies/jshot` and your clipboard, and are never sent anywhere. After
-  7 days jshot moves them to the Trash. It touches no other file, and none that you
-  renamed or moved. You can turn this off in Settings.
-- Its only network traffic is the update check: a request to `api.github.com` for
-  this repository's latest release and, if that is newer, its download. You can
-  turn this off in Settings.
-- An update is installed only if it carries the same code signature as the copy
-  that is running.
+- Screen Recording is the only required permission. jshot captures the screen only when you trigger a screenshot or start a recording.
+- Microphone access is optional. jshot opens the mic only while a recording is running and **Record microphone** is on in Settings. Pausing closes the mic completely. While a recording runs, the menu bar always shows a live timer, even if you hid the jshot icon.
+- Screenshots go straight to your clipboard. jshot never writes them to disk or sends them over the network.
+- jshot saves recordings to `Movies/jshot` and copies them to your clipboard. They never leave your Mac. After 7 days, jshot moves its own recordings to the Trash. It ignores other files and any recording you renamed or moved. You can turn this off in Settings.
+- Update checks are the only network traffic. jshot queries `api.github.com` for this repository's latest release and downloads it if a newer version exists. You can turn auto-updates off in Settings.
+- jshot installs an update only when the downloaded app matches the running copy's code signature.

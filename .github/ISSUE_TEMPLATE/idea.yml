@@ -1,10 +1,10 @@
-name: Idea
-description: Something jshot could do better
+name: Feature idea
+description: Suggest an improvement
 labels: [idea]
 body:
   - type: textarea
     attributes:
       label: What are you trying to do?
-      description: The problem helps more than the feature. jshot stays small, so many good ideas will not fit.
+      description: Describe the problem first. jshot stays small on purpose, so most ideas won't make the cut.
     validations:
       required: true

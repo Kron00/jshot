@@ -29,7 +29,7 @@ impl Error {
             // SCStreamErrorUserDeclined
             Some(e) if e.code() == -3801 => Error::Permission,
             Some(e) => Error::Failed(e.localizedDescription().to_string()),
-            None => Error::Failed("macOS returned no image".into()),
+            None => Error::Failed("macOS didn’t return an image.".into()),
         }
     }
 }
@@ -42,7 +42,7 @@ unsafe impl<T> Send for Sent<T> {}
 pub(super) const TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(super) fn timed_out<E>(_: E) -> Error {
-    Error::Failed("the system did not answer in time".into())
+    Error::Failed("macOS didn’t respond in time.".into())
 }
 
 /// What is on screen: displays and windows.
@@ -74,14 +74,14 @@ impl Content {
     }
 
     fn display_filter(&self, id: u32) -> Result<Retained<SCContentFilter>, Error> {
-        let display = self.display(id).ok_or_else(|| Error::Failed("that display is gone".into()))?;
+        let display = self.display(id).ok_or_else(|| Error::Failed("That display is no longer connected.".into()))?;
         let none = NSArray::new();
         Ok(unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &none) })
     }
 
     /// The same without one window.
     pub(super) fn display_filter_without(&self, id: u32, window: u32) -> Result<Retained<SCContentFilter>, Error> {
-        let display = self.display(id).ok_or_else(|| Error::Failed("that display is gone".into()))?;
+        let display = self.display(id).ok_or_else(|| Error::Failed("That display is no longer connected.".into()))?;
         let out: Vec<_> = self.window(window).into_iter().collect();
         let out = NSArray::from_retained_slice(&out);
         Ok(unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &out) })
@@ -165,7 +165,7 @@ pub fn freeze(screens: &[Screen]) -> Result<Frozen, Error> {
 
 /// One window by itself, whatever covers it. The corners are transparent.
 pub fn window(content: &Content, id: u32) -> Result<Bitmap, Error> {
-    let w = content.window(id).ok_or_else(|| Error::Failed("that window is gone".into()))?;
+    let w = content.window(id).ok_or_else(|| Error::Failed("That window is no longer available.".into()))?;
     let filter = unsafe { SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &w) };
     let (area, scale) = unsafe { (from_cg(filter.contentRect()), filter.pointPixelScale() as f64) };
     let c = config((area.w * scale, area.h * scale));
