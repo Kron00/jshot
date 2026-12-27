@@ -40,13 +40,12 @@ impl Presses {
     }
 
     /// `at` is when the key went down, in seconds on any steady clock.
-    /// `can_record` is false where macOS is too old for it.
-    pub fn press(&mut self, at: f64, now: Now, can_record: bool) -> Press {
+    pub fn press(&mut self, at: f64, now: Now) -> Press {
         let since = at - self.last.1;
         let press = match (self.last.0, now) {
             (Press::Record | Press::Stop, _) if since < SETTLE => Press::Nothing,
             (_, Now::Recording) => Press::Stop,
-            (Press::Snip, _) if can_record && since < DOUBLE => Press::Record,
+            (Press::Snip, Now::Snipping) if since < DOUBLE => Press::Record,
             (_, Now::Snipping) => Press::Nothing,
             (_, Now::Idle) => Press::Snip,
         };
@@ -108,43 +107,43 @@ mod tests {
 
     #[test]
     fn one_press_snips_at_once() {
-        assert_eq!(Presses::new().press(100.0, Now::Idle, true), Press::Snip);
+        assert_eq!(Presses::new().press(100.0, Now::Idle), Press::Snip);
     }
 
     #[test]
     fn two_quick_presses_record_and_the_next_one_stops() {
         let mut p = Presses::new();
-        assert_eq!(p.press(10.0, Now::Idle, true), Press::Snip);
-        assert_eq!(p.press(10.2, Now::Snipping, true), Press::Record);
-        assert_eq!(p.press(15.0, Now::Recording, true), Press::Stop);
-        assert_eq!(p.press(20.0, Now::Idle, true), Press::Snip);
+        assert_eq!(p.press(10.0, Now::Idle), Press::Snip);
+        assert_eq!(p.press(10.2, Now::Snipping), Press::Record);
+        assert_eq!(p.press(15.0, Now::Recording), Press::Stop);
+        assert_eq!(p.press(20.0, Now::Idle), Press::Snip);
     }
 
     #[test]
     fn a_slow_second_press_leaves_the_snip_alone() {
         let mut p = Presses::new();
-        p.press(10.0, Now::Idle, true);
-        assert_eq!(p.press(10.6, Now::Snipping, true), Press::Nothing);
-        assert_eq!(p.press(10.8, Now::Snipping, true), Press::Nothing, "counts from the first press");
-        assert_eq!(p.press(12.0, Now::Idle, true), Press::Snip);
+        p.press(10.0, Now::Idle);
+        assert_eq!(p.press(10.6, Now::Snipping), Press::Nothing);
+        assert_eq!(p.press(10.8, Now::Snipping), Press::Nothing, "counts from the first press");
+        assert_eq!(p.press(12.0, Now::Idle), Press::Snip);
+    }
+
+    #[test]
+    fn a_snip_that_is_done_is_not_half_a_double_press() {
+        let mut p = Presses::new();
+        p.press(10.0, Now::Idle);
+        assert_eq!(p.press(10.4, Now::Idle), Press::Snip, "somebody is just very quick");
     }
 
     #[test]
     fn extra_taps_neither_stop_nor_restart() {
         let mut p = Presses::new();
-        p.press(10.0, Now::Idle, true);
-        p.press(10.2, Now::Snipping, true);
-        assert_eq!(p.press(10.4, Now::Recording, true), Press::Nothing, "three taps still record");
-        assert_eq!(p.press(12.0, Now::Recording, true), Press::Stop);
-        assert_eq!(p.press(12.2, Now::Idle, true), Press::Nothing, "stopping with two taps takes no snip");
-        assert_eq!(p.press(13.0, Now::Idle, true), Press::Snip);
-    }
-
-    #[test]
-    fn without_recording_a_second_press_is_ignored() {
-        let mut p = Presses::new();
-        p.press(10.0, Now::Idle, false);
-        assert_eq!(p.press(10.2, Now::Snipping, false), Press::Nothing);
+        p.press(10.0, Now::Idle);
+        p.press(10.2, Now::Snipping);
+        assert_eq!(p.press(10.4, Now::Recording), Press::Nothing, "three taps still record");
+        assert_eq!(p.press(12.0, Now::Recording), Press::Stop);
+        assert_eq!(p.press(12.2, Now::Idle), Press::Nothing, "stopping with two taps takes no snip");
+        assert_eq!(p.press(13.0, Now::Idle), Press::Snip);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! `jshot --self-test <folder>` runs the system layer without any UI and writes
 //! what it captured, so a script or a person can check the results.
 
-use super::{capture, permissions, render};
+use super::{capture, permissions, record, render};
 use jshot_core::Bitmap;
 use jshot_core::color::rgb;
 use jshot_core::document::{Document, Shape, Style};
@@ -63,7 +63,19 @@ fn test(dir: &Path) -> Result<(), String> {
     if (shot.width() as f64 - w.frame.w * s).abs() > 2.0 {
         return Err(format!("window is {shot:?}, expected {:?}", w.frame));
     }
-    save("edited.png", &edited(&full))
+    save("edited.png", &edited(&full))?;
+
+    let file = dir.join("screen.mp4");
+    let _ = std::fs::remove_file(&file);
+    let t = Instant::now();
+    // Without a voice: asking for the microphone is up to the app.
+    let r = record::start((&screens[0], 0), &file, false, || println!("the recording ended early")).map_err(fail)?;
+    println!("recording after {:?}", t.elapsed());
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let t = Instant::now();
+    let v = r.stop().map_err(fail)?;
+    println!("screen.mp4: {:.1} s, {} KB, stopped in {:?}", v.seconds, v.bytes / 1000, t.elapsed());
+    if (v.seconds - 3.0).abs() > 0.5 { Err("the recording has the wrong length".into()) } else { Ok(()) }
 }
 
 /// One of everything the editor can draw, on a real screenshot.

@@ -164,7 +164,7 @@ fn pressed(mtm: MainThreadMarker, at: f64) {
         _ if BUSY.get() => Now::Snipping,
         _ => Now::Idle,
     };
-    match PRESSES.with_borrow_mut(|p| p.press(at, now, record::available())) {
+    match PRESSES.with_borrow_mut(|p| p.press(at, now)) {
         Press::Snip => snip(mtm),
         Press::Record => {
             drop_snip(mtm);
@@ -273,7 +273,10 @@ fn failed(mtm: MainThreadMarker, e: capture::Error) {
     done();
     match e {
         capture::Error::Permission => ui::settings::show(mtm),
-        capture::Error::Failed(why) => ui::alert(mtm, "The snip did not work", &why),
+        capture::Error::Failed(why) => {
+            eprintln!("jshot: the snip failed: {why}");
+            ui::alert(mtm, "The snip did not work", &why);
+        }
     }
 }
 

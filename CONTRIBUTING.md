@@ -22,10 +22,11 @@ To test next to an installed jshot, build with `BUNDLE_ID=dev.jshot.test`.
 
 | Path | What is in it |
 | --- | --- |
-| `crates/core` | The rules: selecting, annotating, undo, pixels, updates. No macOS code, so it builds and tests anywhere. |
+| `crates/core` | The rules: selecting, annotating, undo, pixels, video files, voice level, updates. No macOS code, so it builds and tests anywhere. |
 | `crates/app/src/mac/sys` | Thin wrappers around macOS: capture, shortcuts, clipboard, permissions. |
+| `crates/app/src/mac/sys/record` | The screen recorder: frames, video encoder, microphone. |
 | `crates/app/src/mac/ui` | Everything on screen. |
-| `crates/app/src/mac/app.rs` | The flow from shortcut to clipboard. |
+| `crates/app/src/mac/app.rs`, `record.rs` | The flow from shortcut to clipboard. |
 
 ## Check
 
@@ -36,8 +37,9 @@ cargo test
 dist/jshot.app/Contents/MacOS/jshot --self-test /tmp/jshot   # captures for real
 ```
 
-`JSHOT_TRACE=1` prints how long each step of a snip takes. Please keep idle
-memory under 15 MB and the time from shortcut to overlay under 100 ms.
+`JSHOT_TRACE=1` prints how long each step takes. Please keep idle memory under
+15 MB, memory while recording under 35 MB, and the time from shortcut to overlay
+under 100 ms.
 
 ## Release
 

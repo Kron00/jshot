@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-pub use engine::available;
+pub use engine::level;
 
 enum State {
     Off,
@@ -42,15 +42,9 @@ pub fn elapsed() -> Option<f64> {
     STATE.with_borrow(|s| if let State::On(r, ..) = s { Some(r.began.elapsed().as_secs_f64()) } else { None })
 }
 
-/// How loud the voice is right now, from 0 to 1. 0 without a microphone.
-#[allow(dead_code)]
-pub fn level() -> f32 {
-    0.0
-}
-
 /// Records the screen the pointer is on.
 pub fn start(mtm: MainThreadMarker) {
-    if !is_off() || !available() {
+    if !is_off() {
         return;
     }
     if !permissions::can_capture() {
@@ -65,7 +59,9 @@ pub fn start(mtm: MainThreadMarker) {
     TURN.set(turn);
     STATE.set(State::Starting(off.clone()));
     ui::popup::close(mtm);
-    // On screen before the engine looks: that is how it knows to leave us out.
+    // On screen before the engine looks: that is how it knows to leave us out,
+    // and the rings in.
+    let rings = ui::clicks::start(mtm);
     ui::recorder::starting(mtm, &screen);
     let voice = app::settings().voice;
     let called_off = off.clone();
@@ -77,11 +73,17 @@ pub fn start(mtm: MainThreadMarker) {
             }
             let file = sys::new_video_file().map_err(|e| Error::Failed(e.to_string()))?;
             let ended = move || on_main(move |mtm| stop_turn(mtm, turn));
-            let r = engine::start(&screen, &file, microphone == Some(Microphone::Ready), ended)?;
+            let r = engine::start((&screen, rings), &file, microphone == Some(Microphone::Ready), ended)?;
             if called_off.load(Ordering::Relaxed) {
-                let _ = r.stop().map(|v| std::fs::remove_file(v.file));
+                let _ = r.stop();
+                let _ = std::fs::remove_file(&file);
                 return Ok(None);
             }
+            // Allowed, but it does not work: as good as none.
+            let microphone = match microphone {
+                Some(Microphone::Ready) if !r.has_voice() => Some(Microphone::Missing),
+                m => m,
+            };
             Ok(Some((r, microphone)))
         },
         move |r| match r {
@@ -104,6 +106,7 @@ pub fn stop(mtm: MainThreadMarker) {
     match STATE.replace(State::Saving) {
         State::On(r, screen, _) => {
             let since = Instant::now();
+            ui::clicks::stop();
             ui::recorder::stopping(mtm);
             in_background(
                 move || r.stop(),
@@ -156,12 +159,16 @@ fn failed(mtm: MainThreadMarker, e: Error) {
     over(mtm);
     match e {
         Error::Permission => ui::settings::show(mtm),
-        Error::Failed(why) => ui::alert(mtm, "The recording did not work", &why),
+        Error::Failed(why) => {
+            eprintln!("jshot: the recording failed: {why}");
+            ui::alert(mtm, "The recording did not work", &why);
+        }
     }
 }
 
 fn over(mtm: MainThreadMarker) {
     STATE.set(State::Off);
+    ui::clicks::stop();
     ui::recorder::clear(mtm);
     sys::trim_memory();
     if let Some(then) = AFTERWARDS.take() {

@@ -41,7 +41,7 @@ struct Menu {
     menu: Retained<NSMenu>,
     commands: Retained<Commands>,
     snip: Retained<NSMenuItem>,
-    record: Option<Retained<NSMenuItem>>,
+    record: Retained<NSMenuItem>,
 }
 
 thread_local! {
@@ -104,11 +104,11 @@ pub fn refresh() {
             dress(shown.get_or_insert_with(|| icon(&menu.menu)), menu, recording);
         }
         let key = settings.hotkey;
-        if let Some(item) = &menu.record {
-            let hint = NSString::from_str(&format!("Press {key} twice"));
-            item.setSubtitle(Some(&hint));
-            item.setAccessibilityHelp(Some(&hint));
+        let hint = NSString::from_str(&format!("Press {key} twice"));
+        if menu.record.respondsToSelector(sel!(setSubtitle:)) {
+            menu.record.setSubtitle(Some(&hint)); // macOS 14.4
         }
+        menu.record.setAccessibilityHelp(Some(&hint));
         let cap = *key.caps().last().unwrap();
         let mut mask = NSEventModifierFlags::empty();
         for (on, flag) in [
@@ -159,11 +159,8 @@ pub fn install(mtm: MainThreadMarker) {
     let menu = NSMenu::new(mtm);
     let snip = item(&menu, "Snip", sel!(snip:), "");
     unsafe { snip.setTarget(Some(&commands)) };
-    let record = record::available().then(|| {
-        let record = item(&menu, "Record Screen", sel!(record:), "");
-        unsafe { record.setTarget(Some(&commands)) };
-        record
-    });
+    let record = item(&menu, "Record Screen", sel!(record:), "");
+    unsafe { record.setTarget(Some(&commands)) };
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     let main = NSMenu::new(mtm);
     let application = submenu(&main, "jshot");
