@@ -213,7 +213,7 @@ pub fn show(mtm: MainThreadMarker) {
     let settings = app::settings();
     switch(0, "Show Edit after a snip", settings.offer_edit, 185.0);
     switch(3, "Show in menu bar", settings.menu_bar, 147.0);
-    let hidden = label(&c, "Open jshot again to get back here.", frame(22.0, 132.0, 280.0, 15.0));
+    let hidden = label(&c, "Open jshot again for Settings", frame(140.0, 149.0, 180.0, 15.0));
     hidden.setFont(Some(&NSFont::systemFontOfSize(11.0)));
     hidden.setTextColor(Some(&NSColor::secondaryLabelColor()));
     let login = switch(1, "Open at login", permissions::opens_at_login(), 109.0);
