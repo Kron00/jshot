@@ -26,7 +26,7 @@ the centre, or <kbd>Space</kbd> to move the area. <kbd>Esc</kbd> cancels.
 
 Choose your own shortcut in Settings. You can also turn on **Show Edit after a
 snip** there: a small popup then offers an editor with arrows, boxes, pen,
-highlighter, text, pixelate and crop. It leaves by itself after a few seconds, or
+highlighter, text, pixelate and crop. The popup leaves after a few seconds, or
 as soon as you click somewhere else.
 
 You can hide the menu bar icon there too. Open jshot again to get Settings back.
