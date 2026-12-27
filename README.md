@@ -29,6 +29,8 @@ snip** there: a small popup then offers an editor with arrows, boxes, pen,
 highlighter, text, pixelate and crop. It leaves by itself after a few seconds, or
 as soon as you click somewhere else.
 
+You can hide the menu bar icon there too. Open jshot again to get Settings back.
+
 <p align="center">
   <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow and a label drawn on a chart">
 </p>

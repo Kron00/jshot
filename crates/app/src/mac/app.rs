@@ -122,6 +122,11 @@ pub fn set_offer_edit(on: bool) {
     save(Settings { offer_edit: on, ..settings() });
 }
 
+pub fn set_menu_bar(on: bool) {
+    save(Settings { menu_bar: on, ..settings() });
+    ui::menu::refresh();
+}
+
 pub fn set_auto_update(on: bool) {
     save(Settings { auto_update: on, ..settings() });
 }

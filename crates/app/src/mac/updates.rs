@@ -137,7 +137,9 @@ pub fn run_once() -> i32 {
 
 /// Quits, and starts whatever is now in jshot's place.
 pub fn restart(mtm: MainThreadMarker) {
-    let script = "while kill -0 $0 2>/dev/null; do sleep 0.1; done; open \"$1\"";
+    // Right after jshot quits, macOS may still refuse to open it (error -600).
+    let script = "while kill -0 $0 2>/dev/null; do sleep 0.1; done; \
+                  for i in 1 2 3 4 5; do open \"$1\" && break; sleep 1; done";
     let pid = std::process::id().to_string();
     if let Ok(app) = bundle() {
         let _ = Command::new("/bin/sh").args(["-c", script, &pid]).arg(app).spawn();
