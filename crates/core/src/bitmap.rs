@@ -211,7 +211,7 @@ mod tests {
         let mut r = dec.read_info().unwrap();
         let mut data = vec![0; r.output_buffer_size().unwrap()];
         let info = r.next_frame(&mut data).unwrap();
-        for p in data.chunks_exact_mut(4).filter(|p| p[3] < 255) {
+        for p in data.as_chunks_mut::<4>().0.iter_mut().filter(|p| p[3] < 255) {
             for c in 0..3 {
                 p[c] = ((p[c] as u32 * p[3] as u32 + 127) / 255) as u8;
             }
@@ -251,6 +251,6 @@ mod tests {
         // pattern may survive.
         let b = checker(64, 64);
         let out = b.pixelated(b.clip(&b.bounds()).unwrap());
-        assert!(out.data().chunks_exact(4).all(|p| p[0].abs_diff(128) <= 1 && p[3] == 255));
+        assert!(out.data().as_chunks::<4>().0.iter().all(|p| p[0].abs_diff(128) <= 1 && p[3] == 255));
     }
 }
