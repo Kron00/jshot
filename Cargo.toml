@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Small and fast: one codegen unit, fat LTO, no unwinding tables to carry around.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Pixel loops are unusable without optimisation, even in debug builds.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.jshot-core]
+opt-level = 2

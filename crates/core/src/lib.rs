@@ -1,0 +1,18 @@
+//! Everything in jshot that does not need macOS.
+//!
+//! The app crate owns windows, permissions and capture. This crate owns the
+//! rules: how a drag becomes a selection, what an arrow looks like, what undo
+//! does. It builds and tests on any platform.
+
+pub mod bitmap;
+pub mod color;
+pub mod document;
+pub mod draw;
+pub mod geometry;
+pub mod hotkey;
+pub mod selection;
+pub mod settings;
+
+pub use bitmap::{Bitmap, IRect};
+pub use color::Color;
+pub use geometry::{Point, Rect, Size};
