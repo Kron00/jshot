@@ -26,7 +26,8 @@ the centre, or <kbd>Space</kbd> to move the area. <kbd>Esc</kbd> cancels.
 
 Choose your own shortcut in Settings. You can also turn on **Show Edit after a
 snip** there: a small popup then offers an editor with arrows, boxes, pen,
-highlighter, text, pixelate and crop.
+highlighter, text, pixelate and crop. It leaves by itself after a few seconds, or
+as soon as you click somewhere else.
 
 <p align="center">
   <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow and a label drawn on a chart">

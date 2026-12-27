@@ -7,6 +7,9 @@
 //!
 //! `curl` and `ditto` do the heavy lifting. Both ship with macOS, and as separate
 //! processes they add nothing to the memory of an app that is idle all day.
+//!
+//! GitHub hides the releases of a private repository. If the GitHub CLI (`gh`) is
+//! there and signed in, it fetches them instead. jshot never sees that login.
 
 use super::{app, sys, ui};
 use block2::RcBlock;
@@ -25,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::{NonNull, null_mut};
 
+const REPO: &str = "Kron00/jshot";
 const LATEST: &str = "https://api.github.com/repos/Kron00/jshot/releases/latest";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HOURS: f64 = 3600.0;
@@ -168,7 +172,10 @@ fn download_latest() -> Result<Option<Download>, String> {
     let app = bundle()?;
     // For testing the updater against a local server.
     let feed = std::env::var("JSHOT_UPDATE_FEED").unwrap_or_else(|_| LATEST.into());
-    let json = curl(&feed, None).map_err(|_| "could not get the latest version from GitHub")?;
+    let latest = format!("repos/{REPO}/releases/latest");
+    let json = curl(&feed, None)
+        .or_else(|e| gh_instead(&feed, e, &["api", &latest]))
+        .map_err(|_| "could not get the latest version from GitHub")?;
     let Some(update) = update::newer(&json, VERSION)? else { return Ok(None) };
     // Next to the app, so that swapping the two is one atomic rename.
     let stage = Stage::new(app.parent().unwrap_or(Path::new("/")))?;
@@ -215,9 +222,27 @@ fn curl(url: &str, to: Option<&Path>) -> Result<String, String> {
     run(c.arg("--").arg(url)).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
+/// Asks the GitHub CLI for what `curl` could not find. GitHub answers 404 for a
+/// private repository, so with a public one this never runs.
+fn gh_instead(url: &str, error: String, args: &[&str]) -> Result<String, String> {
+    // Apps do not get the shell's PATH.
+    let gh = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].into_iter().find(|p| Path::new(p).exists());
+    match gh {
+        Some(gh) if error.contains("error: 404") && url.contains(REPO) => {
+            run(Command::new(gh).args(args)).map(|out| String::from_utf8_lossy(&out).into_owned())
+        }
+        _ => Err(error),
+    }
+}
+
 fn download(update: &Update, dir: &Path) -> Result<PathBuf, String> {
     let zip = dir.join(update::ASSET);
-    curl(&update.url, Some(&zip))?;
+    curl(&update.url, Some(&zip)).or_else(|e| {
+        let (tag, to) = (format!("v{}", update.version), zip.to_string_lossy());
+        let args =
+            ["release", "download", &tag, "--repo", REPO, "--pattern", update::ASSET, "--clobber", "--output", &to];
+        gh_instead(&update.url, e, &args)
+    })?;
     run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip).arg(dir))?;
     Ok(dir.join("jshot.app"))
 }
