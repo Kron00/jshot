@@ -1,6 +1,5 @@
 //! Everything on screen. `app` decides when each part shows.
 
-pub mod clicks;
 pub mod editor;
 pub mod menu;
 pub mod overlay;

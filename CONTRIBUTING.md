@@ -37,9 +37,8 @@ cargo test
 dist/jshot.app/Contents/MacOS/jshot --self-test /tmp/jshot   # captures for real
 ```
 
-`JSHOT_TRACE=1` prints how long each step takes. Please keep idle memory under
-15 MB, memory while recording under 35 MB, and the time from shortcut to overlay
-under 100 ms.
+`JSHOT_TRACE=1` prints how long each step takes. [AGENTS.md](AGENTS.md) has the
+principles of jshot and the limits for speed, memory and size.
 
 ## Release
 

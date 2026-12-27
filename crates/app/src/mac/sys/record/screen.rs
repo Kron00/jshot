@@ -63,12 +63,12 @@ unsafe impl Send for Stream {}
 
 impl Stream {
     pub fn start(
-        (display, keep): (u32, u32),
+        (display, without): (u32, u32),
         (width, height): (usize, usize),
         frames: SyncSender<Frame>,
         output: Arc<Output>,
     ) -> Result<Stream, Error> {
-        let filter = Content::load()?.display_filter_without_us(display, keep)?;
+        let filter = Content::load()?.display_filter_without(display, without)?;
         let config = unsafe { SCStreamConfiguration::new() };
         unsafe {
             config.setWidth(width);

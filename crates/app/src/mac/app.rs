@@ -145,6 +145,10 @@ pub fn set_menu_bar(on: bool) {
     ui::menu::refresh();
 }
 
+pub fn set_fade_bar(on: bool) {
+    save(Settings { fade_bar: on, ..settings() });
+}
+
 pub fn set_voice(on: bool) {
     save(Settings { voice: on, ..settings() });
 }

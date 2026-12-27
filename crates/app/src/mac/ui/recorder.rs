@@ -1,5 +1,6 @@
-//! The start pill lasts two seconds, or longer if the microphone gives no sound.
-//! Only the menu bar clock stays until stop.
+//! What says that jshot is recording: a clock in the menu bar, and a pill at the
+//! top of the screen that is not in the video. The pill stays until the end or, if
+//! the user prefers, goes after two seconds.
 use super::popup::{self, Timer};
 use super::{floating, frame, label, menu, symbol, sys};
 use crate::mac::{app, record};
@@ -20,7 +21,9 @@ struct Pill {
     /// Moves the bars, and the layer they are in.
     meter: Option<(Timer, Retained<CALayer>)>,
     listens: bool,
-    timeout: Option<Timer>,
+    /// Says that no sound comes.
+    silent: bool,
+    fading: Option<Timer>,
 }
 
 thread_local! {
@@ -28,8 +31,8 @@ thread_local! {
     static CLOCK: RefCell<Option<Timer>> = const { RefCell::new(None) };
 }
 
-/// The engine needs the panel on screen before capture starts to exclude it.
-pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) {
+/// Returns the number of the window to leave out of the video.
+pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) -> u32 {
     clear(mtm);
     let visible = sys::ns_screen(screen.id, mtm).map_or(screen.frame, |s| sys::from_ns(s.visibleFrame(), mtm));
     let settings = app::settings();
@@ -69,16 +72,48 @@ pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) {
     let voice = label(&content, "Waiting", frame(divider + 30.0, 13.0, 62.0, 20.0));
     voice.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     voice.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    let pill = Pill { panel, dot, status, mic, voice, meter: None, listens: false, timeout: None };
+    let pill = Pill { panel, dot, status, mic, voice, meter: None, listens: false, silent: false, fading: None };
     if !settings.voice {
         pill.muted(None);
     }
     pill.panel.orderFrontRegardless();
     CATransaction::flush();
+    let window = pill.panel.windowNumber() as u32;
     PILL.set(Some(pill));
+    window
 }
 
 impl Pill {
+    fn listening(&mut self) {
+        self.mic.setImage(Some(&symbol("mic.fill", "Microphone on")));
+        self.mic.setAccessibilityLabel(Some(ns_string!("Microphone on")));
+        self.mic.setContentTintColor(Some(&NSColor::labelColor()));
+        if reduced_motion() {
+            self.voice.setTextColor(Some(&NSColor::labelColor()));
+            self.voice.setStringValue(ns_string!("Mic on"));
+        } else {
+            self.voice.setStringValue(ns_string!(""));
+            self.meter = Some(meter(&self.voice));
+        }
+    }
+
+    /// Whoever talks to a dead microphone should know. A working one has given
+    /// some sound after two seconds, even in an empty room.
+    fn check(&mut self, elapsed: f64) {
+        if !self.listens || elapsed < 2.0 || self.silent != record::sound() {
+            return;
+        }
+        self.silent = !self.silent;
+        if self.silent {
+            if let Some((_, bars)) = self.meter.take() {
+                bars.removeFromSuperlayer();
+            }
+            self.muted(Some(Microphone::Silent));
+        } else {
+            self.listening();
+        }
+    }
+
     fn muted(&self, microphone: Option<Microphone>) {
         let (text, description) = match microphone {
             Some(Microphone::Blocked) => ("Blocked", "Microphone access blocked"),
@@ -104,38 +139,12 @@ pub fn started(_mtm: MainThreadMarker, microphone: Option<Microphone>) {
         p.status.setStringValue(ns_string!("Recording"));
         p.listens = microphone == Some(Microphone::Ready);
         if p.listens {
-            p.mic.setAccessibilityLabel(Some(ns_string!("Microphone on")));
-            p.mic.setContentTintColor(Some(&NSColor::labelColor()));
-            if reduced_motion() {
-                p.voice.setTextColor(Some(&NSColor::labelColor()));
-                p.voice.setStringValue(ns_string!("Mic on"));
-            } else {
-                p.voice.setStringValue(ns_string!(""));
-                p.meter = Some(meter(&p.voice));
-            }
+            p.listening();
         } else {
             p.muted(microphone);
         }
-        p.timeout = Some(Timer::new(2.0, false, settle));
     });
     tick();
-}
-
-/// By now a working microphone has given some sound. If not, better to say so
-/// than to let somebody talk to a dead one.
-fn settle(mtm: MainThreadMarker) {
-    let silent = PILL.with_borrow_mut(|p| {
-        let Some(p) = p.as_mut().filter(|p| p.listens && !record::sound()) else { return false };
-        if let Some((_, bars)) = p.meter.take() {
-            bars.removeFromSuperlayer();
-        }
-        p.muted(Some(Microphone::Silent));
-        p.timeout = Some(Timer::new(4.0, false, fade));
-        true
-    });
-    if !silent {
-        fade(mtm);
-    }
 }
 
 /// The last few microphone samples. At silence the bars settle into dots.
@@ -171,24 +180,35 @@ fn meter(slot: &NSTextField) -> (Timer, Retained<CALayer>) {
 
 fn tick() {
     menu::refresh();
+    let elapsed = record::elapsed();
+    if let Some(s) = elapsed {
+        let silent = PILL.with_borrow_mut(|p| {
+            p.as_mut().is_some_and(|p| {
+                p.check(s);
+                p.silent
+            })
+        });
+        // A warning needs more time to be seen.
+        if app::settings().fade_bar && s >= if silent { 6.0 } else { 2.0 } {
+            fade();
+        }
+    }
     // Schedule on each whole second, so a slow tick doesn't cause drift.
-    CLOCK.set(record::elapsed().map(|s| Timer::new(1.0 - s.fract(), false, |_| tick())));
+    CLOCK.set(elapsed.map(|s| Timer::new(1.0 - s.fract(), false, |_| tick())));
 }
 
 fn reduced_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-fn fade(_: MainThreadMarker) {
+fn fade() {
     if reduced_motion() {
-        hide();
-        return;
+        return hide();
     }
     PILL.with_borrow_mut(|p| {
         if let Some(p) = p {
-            p.meter = None;
             p.panel.animator().setAlphaValue(0.0);
-            p.timeout = Some(Timer::new(0.3, false, |_| hide()));
+            p.fading = Some(Timer::new(0.3, false, |_| hide()));
         }
     });
 }

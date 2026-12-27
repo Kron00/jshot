@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// From 0 to 1. Measured with text recognition on scrolling code: below 0.3 it
 /// starts to misread, above it only the file grows.
@@ -187,6 +187,40 @@ impl Session {
     }
 }
 
+/// Whether two frames show the same. While a window is left out of the video, macOS
+/// sends 30 frames a second even if nothing changes, and its list of what changed
+/// is not complete. So this looks for itself. Every other row is enough: what
+/// hides between them comes along when the last frame goes in again.
+fn same(a: &CVImageBuffer, b: &CVImageBuffer) -> bool {
+    let read = CVPixelBufferLockFlags::ReadOnly;
+    // Safety: both stay locked while their pixels are read, and nobody writes to them.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(a, read) != 0 {
+            return false;
+        }
+        let same = CVPixelBufferLockBaseAddress(b, read) == 0 && {
+            let same = (0..CVPixelBufferGetPlaneCount(a)).all(|p| {
+                let plane = |i| {
+                    let start = CVPixelBufferGetBaseAddressOfPlane(i, p).cast::<u8>().cast_const();
+                    (start, CVPixelBufferGetBytesPerRowOfPlane(i, p))
+                };
+                let ((a_start, a_row), (b_start, b_row)) = (plane(a), plane(b));
+                // Brightness has one byte for each pixel, colour has two for every other one.
+                let width = CVPixelBufferGetWidthOfPlane(a, p) * if p == 0 { 1 } else { 2 };
+                (0..CVPixelBufferGetHeightOfPlane(a, p)).step_by(2).all(|y| {
+                    let a = std::slice::from_raw_parts(a_start.add(y * a_row), width);
+                    let b = std::slice::from_raw_parts(b_start.add(y * b_row), width);
+                    a == b
+                })
+            });
+            CVPixelBufferUnlockBaseAddress(b, read);
+            same
+        };
+        CVPixelBufferUnlockBaseAddress(a, read);
+        same
+    }
+}
+
 /// Once the screen has been still this long, its last frame goes in again. The
 /// encoder spends the calm on making it sharp.
 const CALM: Duration = Duration::from_millis(150);
@@ -200,13 +234,24 @@ impl Encoder {
         let (stop, stopped) = sync_channel(1);
         let run = move || {
             let mut last: Option<Frame> = None;
-            let mut wait = STILL;
+            // When the last frame goes in again, if nothing changes until then.
+            let mut again = Instant::now();
             while stopped.try_recv().is_err() {
-                let next = frames.recv_timeout(wait);
-                wait = if next.is_ok() { CALM } else { STILL };
-                match (next, &mut last) {
-                    (Ok(f), _) => last = Some(f),
-                    (Err(RecvTimeoutError::Timeout), Some(f)) => f.1 = now(),
+                let wait = if last.is_some() { again.saturating_duration_since(Instant::now()) } else { STILL };
+                match (frames.recv_timeout(wait), &mut last) {
+                    (Ok(f), Some(l)) if same(&f.0, &l.0) => {
+                        // The newer one, for what `same` may have overlooked.
+                        *l = f;
+                        continue;
+                    }
+                    (Ok(f), _) => {
+                        last = Some(f);
+                        again = Instant::now() + CALM;
+                    }
+                    (Err(RecvTimeoutError::Timeout), Some(f)) => {
+                        f.1 = now();
+                        again = Instant::now() + STILL;
+                    }
                     (Err(RecvTimeoutError::Timeout), None) => continue,
                     (Err(RecvTimeoutError::Disconnected), _) => break,
                 }
