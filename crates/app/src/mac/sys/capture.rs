@@ -79,20 +79,12 @@ impl Content {
         Ok(unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &none) })
     }
 
-    /// The same without anything of ours, now or later.
-    pub(super) fn display_filter_without_us(&self, id: u32) -> Result<Retained<SCContentFilter>, Error> {
+    /// The same without one window.
+    pub(super) fn display_filter_without(&self, id: u32, window: u32) -> Result<Retained<SCContentFilter>, Error> {
         let display = self.display(id).ok_or_else(|| Error::Failed("that display is gone".into()))?;
-        let us = std::process::id() as i32;
-        let apps = unsafe { self.0.applications() };
-        let ours: Vec<_> = apps.iter().filter(|a| unsafe { a.processID() } == us).collect();
-        Ok(unsafe {
-            SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
-                SCContentFilter::alloc(),
-                &display,
-                &NSArray::from_retained_slice(&ours),
-                &NSArray::new(),
-            )
-        })
+        let out: Vec<_> = self.window(window).into_iter().collect();
+        let out = NSArray::from_retained_slice(&out);
+        Ok(unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &out) })
     }
 }
 

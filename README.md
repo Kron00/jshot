@@ -61,7 +61,9 @@ This is made for showing a problem instead of describing it:
 - **A clear voice.** The level sets itself, whether you whisper or shout. If the
   microphone gives no sound, as on a MacBook with the lid closed, jshot tells you.
 
-Videos are kept in `Movies/jshot`. You can turn your voice off in Settings.
+A small bar shows that jshot is recording and that it hears you. It is not in the
+video. Videos are kept in `Movies/jshot`. In Settings you can turn your voice off,
+or let the bar fade out after two seconds.
 
 ## Install
 
