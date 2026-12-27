@@ -10,6 +10,7 @@ pub mod document;
 pub mod draw;
 pub mod geometry;
 pub mod hotkey;
+pub mod layout;
 pub mod selection;
 pub mod settings;
 
