@@ -260,7 +260,7 @@ fn picked(mtm: MainThreadMarker, frozen: Frozen, target: Option<Target>) {
 }
 
 fn pixels(f: &Frozen, target: Target) -> Result<Bitmap, capture::Error> {
-    let gone = || capture::Error::Failed("that part of the screen is gone".into());
+    let gone = || capture::Error::Failed("That part of the screen is no longer available.".into());
     match target {
         Target::Area(r) => {
             let frame = f.frames.iter().find(|x| !x.screen.frame.intersect(&r).is_empty()).ok_or_else(gone)?;
@@ -286,7 +286,7 @@ fn failed(mtm: MainThreadMarker, e: capture::Error) {
         capture::Error::Permission => ui::settings::show(mtm),
         capture::Error::Failed(why) => {
             eprintln!("jshot: the snip failed: {why}");
-            ui::alert(mtm, "The snip did not work", &why);
+            ui::alert(mtm, "Couldn’t take screenshot", &why);
         }
     }
 }

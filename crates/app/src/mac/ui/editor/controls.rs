@@ -125,7 +125,7 @@ impl Controls {
             colors.push(b);
         }
         let widths =
-            segments("Stroke width or text size", frame(w / 2.0 + 40.0, 6.0, 112.0, 32.0), 3, sel!(width:), center);
+            segments("Line width and text size", frame(w / 2.0 + 40.0, 6.0, 112.0, 32.0), 3, sel!(width:), center);
         for (i, diameter, name) in [(0, 4.0, "Thin"), (1, 7.0, "Medium"), (2, 10.0, "Thick")] {
             widths.setImage_forSegment(Some(&dot(name, diameter, None, false)), i);
             widths.setToolTip_forSegment(Some(&NSString::from_str(name)), i);

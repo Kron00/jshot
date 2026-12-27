@@ -121,7 +121,7 @@ pub fn start(mtm: MainThreadMarker) {
         move |r| match r {
             Ok(Some((r, microphone))) => {
                 app::trace("recording", since);
-                STATE.set(State::On(Box::new(r), screen, Awake::new("Recording the screen")));
+                STATE.set(State::On(Box::new(r), screen, Awake::new("Recording screen")));
                 ui::recorder::started(mtm, microphone);
                 if off.load(Ordering::Relaxed) {
                     stop(mtm); // in the last moment
@@ -199,7 +199,7 @@ fn failed(mtm: MainThreadMarker, e: Error) {
         Error::Permission => ui::settings::show(mtm),
         Error::Failed(why) => {
             eprintln!("jshot: the recording failed: {why}");
-            ui::alert(mtm, "The recording did not work", &why);
+            ui::alert(mtm, "Recording failed", &why);
         }
     }
 }

@@ -22,7 +22,7 @@
   </dict>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSScreenCaptureUsageDescription</key><string>jshot captures the parts of the screen you select, or records it.</string>
-  <key>NSMicrophoneUsageDescription</key><string>jshot adds your voice to screen recordings. It listens only while you record.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>jshot captures your screen when you take a screenshot or record a video.</string>
+  <key>NSMicrophoneUsageDescription</key><string>jshot records your voice during screen recordings. It only uses the mic while recording.</string>
 </dict>
 </plist>

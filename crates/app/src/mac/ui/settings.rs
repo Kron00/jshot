@@ -39,7 +39,7 @@ pub fn visible() -> bool {
     OPEN.with_borrow(Option::is_some)
 }
 
-const HINT: &str = "Press twice to start or stop recording.";
+const HINT: &str = "Press twice to record or stop.";
 
 fn recording(on: bool, error: Option<&str>) {
     if RECORDING.replace(on) != on {
@@ -49,8 +49,8 @@ fn recording(on: bool, error: Option<&str>) {
         if let Some(s) = current {
             let title = if on { "Press keys…".into() } else { app::settings().hotkey.to_string() };
             s.shortcut.setTitle(&NSString::from_str(&title));
-            s.shortcut.setAccessibilityLabel(Some(&NSString::from_str(&format!("Snip shortcut, {title}"))));
-            let hint = if on { "Press Escape to cancel." } else { HINT };
+            s.shortcut.setAccessibilityLabel(Some(&NSString::from_str(&format!("Screenshot shortcut, {title}"))));
+            let hint = if on { "Press Esc to cancel." } else { HINT };
             s.hint.setStringValue(&NSString::from_str(error.unwrap_or(hint)));
             let color = if error.is_some() { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() };
             s.hint.setTextColor(Some(&color));
@@ -73,9 +73,9 @@ fn record(e: &NSEvent) {
     let error = if key.caps().last() == Some(&"?") {
         Some("Choose a different key.")
     } else if !key.is_safe() {
-        Some("Use ⌘, ⌥, ⌃ or a function key.")
+        Some("Use ⌘, ⌥, ⌃, or a function key.")
     } else if !app::set_hotkey(key) {
-        Some("Shortcut unavailable. Try again.")
+        Some("Shortcut in use. Try another.")
     } else {
         menu::refresh();
         None
@@ -134,7 +134,7 @@ define_class!(
                 0 => app::set_offer_edit(on),
                 1 => {
                     if let Err(e) = permissions::set_opens_at_login(on) {
-                        alert(self.mtm(), "Couldn’t change Open at Login", &e);
+                        alert(self.mtm(), "Couldn’t change Open at login", &e);
                     }
                     refresh(self.mtm());
                 }
@@ -206,7 +206,7 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
     let permission = missing.then(|| {
         let title = label(&c, "Allow Screen Recording", frame(22.0, 467.0, 220.0, 20.0));
         title.setFont(Some(&NSFont::boldSystemFontOfSize(14.0)));
-        let note = label(&c, "Turn on jshot in System Settings, then relaunch jshot.", frame(22.0, 432.0, 348.0, 20.0));
+        let note = label(&c, "Turn on jshot in System Settings, then relaunch.", frame(22.0, 432.0, 348.0, 20.0));
         note.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         divider(413.0);
         let button = button(&c, "Allow…", frame(246.0, 461.0, 128.0, 32.0), &c, sel!(access:));
@@ -217,13 +217,13 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
         });
         Access { title, note, button, poll: Some(poll) }
     });
-    let title = label(&c, "Snip shortcut", frame(22.0, 370.0, 200.0, 20.0));
+    let title = label(&c, "Screenshot shortcut", frame(22.0, 370.0, 200.0, 20.0));
     title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
     let hint = label(&c, HINT, frame(22.0, 350.0, 222.0, 18.0));
     hint.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     let shortcut = button(&c, "", frame(250.0, 355.0, 124.0, 34.0), &c, sel!(record:));
     shortcut.setAccessibilityHelp(Some(ns_string!(
-        "Press once to snip. Press twice to start or stop recording. While recording, press once to pause or continue."
+        "Press once for a screenshot. Press twice to start or stop recording. While recording, press once to pause or continue."
     )));
     divider(333.0);
     let switch = |tag, name, on, y| {
@@ -240,12 +240,12 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
         control
     };
     let settings = app::settings();
-    switch(0, "Show Edit after a snip", settings.offer_edit, 299.0);
-    switch(4, "Record my voice with the screen", settings.voice, 261.0);
-    switch(5, "Fade out the recording bar", settings.fade_bar, 223.0);
-    switch(6, "Move videos to Trash after 7 days", settings.trash_videos, 185.0);
+    switch(0, "Show Edit after a screenshot", settings.offer_edit, 299.0);
+    switch(4, "Record microphone", settings.voice, 261.0);
+    switch(5, "Fade out recording bar", settings.fade_bar, 223.0);
+    switch(6, "Move recordings to Trash after 7 days", settings.trash_videos, 185.0);
     switch(3, "Show in menu bar", settings.menu_bar, 147.0);
-    let hidden = label(&c, "Open jshot again for Settings", frame(140.0, 149.0, 180.0, 15.0));
+    let hidden = label(&c, "Reopen jshot for Settings", frame(140.0, 149.0, 180.0, 15.0));
     hidden.setFont(Some(&NSFont::systemFontOfSize(11.0)));
     hidden.setTextColor(Some(&NSColor::secondaryLabelColor()));
     let login = switch(1, "Open at login", permissions::opens_at_login(), 109.0);
@@ -278,7 +278,7 @@ pub fn refresh(_mtm: MainThreadMarker) {
                 access.poll = None;
                 NEEDS_RESTART.set(true);
                 access.title.setStringValue(ns_string!("Screen Recording allowed"));
-                access.note.setStringValue(ns_string!("Relaunch jshot to start taking screenshots."));
+                access.note.setStringValue(ns_string!("Relaunch jshot to get started."));
             }
             if NEEDS_RESTART.get() {
                 access.button.setTitle(ns_string!("Relaunch"));
@@ -297,7 +297,7 @@ pub fn refresh(_mtm: MainThreadMarker) {
             Status::Unknown => String::new(),
             Status::Checking => "Checking…".into(),
             Status::UpToDate => "Up to date".into(),
-            Status::Ready(v) => format!("{v} is ready"),
+            Status::Ready(v) => format!("{v} ready"),
             Status::Failed(reason) => {
                 s.status.setToolTip(Some(&NSString::from_str(&reason)));
                 "Check failed".into()

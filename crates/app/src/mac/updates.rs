@@ -174,7 +174,7 @@ pub fn relaunch(mtm: MainThreadMarker, app: &Path, args: &[&str]) -> bool {
 
 pub fn bundle() -> Result<PathBuf, String> {
     let path = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string());
-    if path.extension().is_some_and(|e| e == "app") { Ok(path) } else { Err("jshot is not running as an app".into()) }
+    if path.extension().is_some_and(|e| e == "app") { Ok(path) } else { Err("jshot isn’t running as an app.".into()) }
 }
 
 /// A newer jshot that has been checked and only needs to be put in place.
@@ -197,7 +197,7 @@ fn download_latest() -> Result<Option<Download>, String> {
     let app = bundle()?;
     // For testing the updater against a local server.
     let feed = std::env::var("JSHOT_UPDATE_FEED").unwrap_or_else(|_| LATEST.into());
-    let json = curl(&feed, None).map_err(|_| "could not get the latest version from GitHub")?;
+    let json = curl(&feed, None).map_err(|_| "Couldn’t reach GitHub to check for updates.")?;
     let Some(update) = update::newer(&json, VERSION)? else { return Ok(None) };
     // Next to the app, so that swapping the two is one atomic rename.
     let stage = Stage::new(app.parent().unwrap_or(Path::new("/")))?;
@@ -214,7 +214,7 @@ impl Stage {
         let dir = parent.join(".jshot-update");
         // Left behind if jshot was killed while an update was waiting.
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).map_err(|e| format!("cannot write to {}: {e}", parent.display()))?;
+        std::fs::create_dir(&dir).map_err(|e| format!("Couldn’t write to {}: {e}", parent.display()))?;
         Ok(Stage(dir))
     }
 }
@@ -231,7 +231,7 @@ pub fn run(c: &mut Command) -> Result<Vec<u8>, String> {
         return Ok(out.stdout);
     }
     let error = String::from_utf8_lossy(&out.stderr);
-    Err(error.lines().last().unwrap_or("the update failed").trim().into())
+    Err(error.lines().last().unwrap_or("Operation failed.").trim().into())
 }
 
 fn curl(url: &str, to: Option<&Path>) -> Result<String, String> {
@@ -254,7 +254,7 @@ fn download(update: &Update, dir: &Path) -> Result<PathBuf, String> {
 /// Accepts the download only if it is signed by whoever signed this copy, has
 /// not been changed since, and is the version it claims to be.
 fn verify(fresh: &Path, update: &Update) -> Result<(), String> {
-    let refused = || "the download is not signed by the makers of jshot, so it was not installed".to_string();
+    let refused = || "Update signature didn’t match, so it wasn’t installed.".to_string();
     unsafe {
         let mut code: *mut SecCode = null_mut();
         SecCode::copy_self(SecCSFlags::empty(), NonNull::from(&mut code));
@@ -275,7 +275,7 @@ fn verify(fresh: &Path, update: &Update) -> Result<(), String> {
         }
     }
     if info(fresh, "CFBundleShortVersionString") != Some(update.version.to_string()) {
-        return Err("the download is not the version it claims to be".into());
+        return Err("Downloaded version didn’t match the release.".into());
     }
     Ok(())
 }
@@ -295,7 +295,7 @@ pub fn swap(fresh: &Path, app: &Path) -> Result<(), String> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
     let (a, b) = (c(fresh)?, c(app)?);
     if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {
-        return Err(format!("cannot replace {}: {}", app.display(), std::io::Error::last_os_error()));
+        return Err(format!("Couldn’t replace {}: {}", app.display(), std::io::Error::last_os_error()));
     }
     Ok(())
 }

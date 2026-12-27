@@ -1,17 +1,17 @@
-name: Something is wrong
-description: jshot did not do what it should
+name: Bug report
+description: Report something that isn't working
 labels: [bug]
 body:
   - type: textarea
     attributes:
       label: What happened?
-      description: What you did, what you expected, and what you saw instead. Check that any screenshot is safe to share.
+      description: Describe what you did, what you expected, and what happened instead. Make sure any screenshot or video you attach is safe to share publicly.
     validations:
       required: true
   - type: input
     attributes:
-      label: Versions
-      description: jshot's version is at the bottom of its Settings window.
-      placeholder: jshot 0.1.0, macOS 26.7, M1, two displays
+      label: System details
+      description: You can find the jshot version at the bottom of Settings.
+      placeholder: jshot 0.3.0, macOS 15, M1, two displays
     validations:
       required: true

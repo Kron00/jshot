@@ -6,95 +6,64 @@
 </h1>
 
 <p align="center">
-  A small, fast screenshot and screen recording tool for macOS.<br>
-  Press a shortcut, and it is on your clipboard.
+  A small, fast screenshot and screen recording app for macOS.<br>
+  Press a shortcut, and it's on your clipboard.
 </p>
-
-## Why I built it
-
-AI agents now let people build their own apps, and most apps don't seem to be
-keeping up with the times. So I wanted to build something light, simple, fast,
-and customizable by anyone.
-
-That last part is meant literally. jshot is small and MIT licensed: fork it, point
-your agent at the code, and make it yours.
-
-## Use it
-
-Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd>, then:
-
-| Do this | To capture |
-| --- | --- |
-| Drag | an area |
-| Click | the window under the pointer |
-| Press <kbd>Return</kbd> | the whole screen |
-
-Then paste. That is all there is to it.
-
-While dragging, hold <kbd>Shift</kbd> for a square, <kbd>Option</kbd> to grow from
-the centre, or <kbd>Space</kbd> to move the area. <kbd>Esc</kbd> cancels.
-
-Choose your own shortcut in Settings. You can also turn on **Show Edit after a
-snip** there: a small popup then offers an editor with arrows, boxes, pen,
-highlighter, text, pixelate and crop. The popup leaves after a few seconds, or
-as soon as you click somewhere else.
-
-You can hide the menu bar icon there too. Open jshot again to get Settings back.
-
-<p align="center">
-  <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow and a label drawn on a chart">
-</p>
-
-## Record the screen
-
-Press the shortcut **twice** to record the screen you are on, with your voice.
-Press it **twice** again to stop. The video is on your clipboard, ready to paste into
-a chat, a ticket or an AI agent.
-
-Somebody comes in? Press it **once** to pause, and once more to go on. In a pause the
-microphone is off and nothing is recorded. The video has no gap.
-
-This is made for showing a problem instead of describing it:
-
-- **Small files.** jshot has its own recorder, made for screens. A minute takes
-  about 0.5 MB while you type or talk, and about 9 MB while you scroll through code
-  without a break. For the same scrolling, the recorder built into macOS takes 280 MB.
-- **Sharp text.** Up to 2560 pixels wide, and more on larger displays. The quality
-  is set where text recognition still reads the smallest code.
-- **A clear voice.** The level sets itself, whether you whisper or shout. If the
-  microphone gives no sound, as on a MacBook with the lid closed, jshot tells you.
-
-A small bar shows that jshot is recording and that it hears you. It is not in the
-video. In Settings you can turn your voice off, or let the bar fade out after two
-seconds.
-
-Videos are kept in `Movies/jshot` for 7 days and then go to the Trash, so that they
-never fill your disk. To keep one, rename it or move it. To keep all of them, turn
-this off in Settings.
 
 ## Install
 
-jshot needs macOS 14 or later, on Apple silicon or Intel.
+Requires macOS 14 or later on Apple silicon or Intel.
 
-1. Download `jshot.zip` from the [latest release](https://github.com/Kron00/jshot/releases/latest)
-   and open it.
-2. Open jshot and click **Move to Applications**. It replaces an older copy there.
-3. Click **Allow…**, and turn on jshot under Screen Recording.
+1. Download `jshot.zip` from the [latest release](https://github.com/Kron00/jshot/releases/latest) and open it.
+2. Open jshot. Because it doesn't have Apple notarization, macOS blocks the first launch. Go to **System Settings > Privacy & Security** and click **Open Anyway**.
+3. Click **Move to Applications** to install it or replace an older copy.
+4. Click **Allow…**, turn on jshot under Screen Recording, and relaunch.
 
-jshot is not notarized by Apple yet, so macOS blocks the first launch. To allow it,
-go to System Settings → Privacy & Security and click **Open Anyway**.
+After that, jshot updates itself from GitHub releases. Updates install only when their code signature matches the running app, and you can turn auto-updates off in Settings.
 
-After that jshot keeps itself up to date. The first time you record, macOS asks
-whether jshot may use the microphone.
+## Screenshots
+
+Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd>, grab what you want, and paste. Screenshots go straight to your clipboard and never touch disk.
+
+| Action | Captures |
+| --- | --- |
+| Drag | An area |
+| Click | The window under the pointer |
+| Press <kbd>Return</kbd> | The whole screen |
+
+While dragging, hold <kbd>Shift</kbd> for a square, <kbd>Option</kbd> to grow from the center, or <kbd>Space</kbd> to move the selection. Press <kbd>Esc</kbd> to cancel.
+
+You can change the shortcut in Settings. If you want to mark up screenshots, turn on **Show Edit after a screenshot** there. A brief popup will offer an editor with select, arrow, box, pen, highlighter, text, pixelate, and crop tools. You can also hide the menu bar icon in Settings and reopen jshot anytime to get Settings back.
+
+<p align="center">
+  <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow, and a label drawn on a chart">
+</p>
+
+## Screen recording
+
+Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd> twice quickly to record the screen your pointer is on, with your voice. The first time you record, macOS asks for microphone access.
+
+Press the shortcut once while recording to pause, and once more to keep going. If someone starts talking in the room, pause, handle it, and pick up right where you left off. The mic really turns off during a pause, and the finished video has no gap. Press the shortcut twice to stop, or click the timer in the menu bar.
+
+The video lands on your clipboard as a file. Paste it straight into a message or an AI agent that can watch the frames and hear what you said.
+
+jshot has its own screen recorder, so files stay small and text stays sharp. A minute of typing or talking takes about 0.5 MB, and a minute of nonstop scrolling through code takes about 9 MB. macOS's built-in recorder takes 280 MB for that same scrolling. Recordings run up to 2560 pixels wide, and wider on larger displays. Voice volume levels itself automatically, and jshot warns you right away if the mic is silent, like on a MacBook with the lid closed.
+
+A small bar shows recording status and mic input without appearing in the video. In Settings, you can turn off **Record microphone** or set the bar to fade out after two seconds.
+
+jshot saves recordings to `Movies/jshot` and moves them to the Trash after 7 days so they don't pile up. Rename or move a video to keep it, or turn this off in Settings.
 
 ## Light and private
 
-- jshot is native Rust and AppKit: no web view, no background helpers. It
-  is a 1 MB download and sits idle at about 12 MB of memory, or about 30 MB
-  while it records or once you have used the editor.
-- Screenshots go to your clipboard and nowhere else. Videos also go to your Movies
-  folder. The only thing jshot sends over the network is a check for updates, and
-  you can turn that off.
+jshot is native Rust and AppKit, with no web view and no background helpers. The download is 1 MB. It uses about 12 MB of memory when idle and about 30 MB while recording.
+
+jshot needs no account and sends no telemetry. Screenshots stay on your clipboard, recordings stay in `Movies/jshot`, and the only network traffic is the GitHub update check, which you can turn off in Settings.
+
+## Why I built it
+
+AI agents now let people build their own apps, and most apps don't seem to be keeping up with the times. So I wanted to build something light, simple, fast, and customizable by anyone.
+
+jshot is small and MIT licensed. Fork it, point your agent at the code, and make it yours.
 
 ## Build it yourself
 
@@ -105,7 +74,7 @@ scripts/bundle.sh
 open dist/jshot.app
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code layout and test commands.
 
 ## License
 

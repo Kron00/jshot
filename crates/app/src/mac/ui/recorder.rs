@@ -191,7 +191,7 @@ impl Pill {
         let (text, description) = match microphone {
             Some(Microphone::Blocked) => ("Blocked", "Microphone access blocked"),
             Some(Microphone::Missing) => ("No mic", "No microphone connected"),
-            Some(Microphone::Silent) => ("No sound", "No sound from the microphone"),
+            Some(Microphone::Silent) => ("No sound", "No sound from microphone"),
             _ => ("Mic off", "Microphone off"),
         };
         self.mic.setImage(Some(&symbol("mic.slash.fill", description)));
