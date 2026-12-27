@@ -1,13 +1,23 @@
-<p align="center">
-  <img src="assets/icon.png" width="128" height="128" alt="">
-</p>
-
-<h1 align="center">jshot</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+    <img src="assets/wordmark-light.svg" width="300" alt="jshot">
+  </picture>
+</h1>
 
 <p align="center">
   A small, fast screenshot tool for macOS.<br>
   Press a shortcut, select, and it is on your clipboard.
 </p>
+
+## Why I built it
+
+AI agents now let people build their own apps, and most apps don't seem to be
+keeping up with the times. So I wanted to build something light, simple, fast,
+and customizable by anyone.
+
+That last part is meant literally. jshot is small and MIT licensed: fork it, point
+your agent at the code, and make it yours.
 
 ## Use it
 
