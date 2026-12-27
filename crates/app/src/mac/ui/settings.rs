@@ -1,6 +1,260 @@
-//! The settings window, which is also the first-run screen.
-use objc2::MainThreadMarker;
+//! Settings doubles as the first-run window.
+use super::{after, alert, button, frame, front, label, menu, sys, window};
+use crate::mac::{app, updates};
+use jshot_core::hotkey::Hotkey;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use std::cell::{Cell, RefCell};
+use sys::permissions;
 
-pub fn show(_mtm: MainThreadMarker) {}
-/// The update status or the permission changed. Does nothing if the window is closed.
-pub fn refresh(_mtm: MainThreadMarker) {}
+struct Settings {
+    window: Retained<NSWindow>,
+    shortcut: Retained<NSButton>,
+    hint: Retained<NSTextField>,
+    status: Retained<NSTextField>,
+    check: Retained<NSButton>,
+    login: Retained<NSSwitch>,
+    permission: Option<Retained<NSButton>>,
+}
+
+thread_local! {
+    static OPEN: RefCell<Option<Settings>> = const { RefCell::new(None) };
+    static RECORDING: Cell<bool> = const { Cell::new(false) };
+    static NEEDS_RESTART: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn visible() -> bool {
+    OPEN.with_borrow(Option::is_some)
+}
+
+const HINT: &str = "Snips go straight to the clipboard.";
+
+fn recording(on: bool, error: Option<&str>) {
+    if RECORDING.replace(on) != on {
+        app::pause_hotkey(on);
+    }
+    OPEN.with_borrow(|current| {
+        if let Some(s) = current {
+            let title = if on { "Press keys…".into() } else { app::settings().hotkey.to_string() };
+            s.shortcut.setTitle(&NSString::from_str(&title));
+            s.shortcut.setAccessibilityLabel(Some(&NSString::from_str(&format!("Snip shortcut, {title}"))));
+            let hint = if on { "Press Escape to cancel." } else { HINT };
+            s.hint.setStringValue(&NSString::from_str(error.unwrap_or(hint)));
+            let color = if error.is_some() { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() };
+            s.hint.setTextColor(Some(&color));
+        }
+    });
+}
+
+fn record(e: &NSEvent) {
+    if e.keyCode() == 53 {
+        return recording(false, None);
+    }
+    let flags = e.modifierFlags();
+    let key = Hotkey {
+        code: e.keyCode(),
+        command: flags.contains(NSEventModifierFlags::Command),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        option: flags.contains(NSEventModifierFlags::Option),
+        control: flags.contains(NSEventModifierFlags::Control),
+    };
+    let error = if key.caps().last() == Some(&"?") {
+        Some("Choose a different key.")
+    } else if !key.is_safe() {
+        Some("Use ⌘, ⌥, ⌃ or a function key.")
+    } else if !app::set_hotkey(key) {
+        Some("Shortcut unavailable. Try again.")
+    } else {
+        menu::refresh();
+        None
+    };
+    recording(false, error);
+}
+
+define_class!(
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "JshotSettings"]
+    struct Controller;
+    unsafe impl NSObjectProtocol for Controller {}
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowWillClose:))]
+        fn closing(&self, _: &NSNotification) {
+            recording(false, None);
+            let old = OPEN.take();
+            sys::on_main(move |_| drop(old));
+            sys::trim_memory();
+            super::trim_when_idle();
+        }
+        #[unsafe(method(windowDidResignKey:))]
+        fn resign(&self, _: &NSNotification) { recording(false, None); }
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn active(&self, _: &NSNotification) { refresh(self.mtm()); }
+    }
+    impl Controller {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts(&self) -> bool { true }
+        #[unsafe(method(performKeyEquivalent:))]
+        fn equivalent(&self, e: &NSEvent) -> bool {
+            if RECORDING.get() && e.r#type() == NSEventType::KeyDown {
+                record(e);
+                true
+            }
+            else { unsafe { msg_send![super(self), performKeyEquivalent: e] } }
+        }
+        #[unsafe(method(keyDown:))]
+        fn key(&self, e: &NSEvent) {
+            if RECORDING.get() { record(e); }
+            else if e.keyCode() == 53 { self.window().unwrap().close(); }
+            else { unsafe { let _: () = msg_send![super(self), keyDown: e]; } }
+        }
+        #[unsafe(method(record:))]
+        fn shortcut(&self, _: &AnyObject) {
+            self.window().unwrap().makeFirstResponder(Some(self));
+            recording(!RECORDING.get(), None);
+        }
+        #[unsafe(method(toggle:))]
+        fn toggle(&self, sender: &NSSwitch) {
+            recording(false, None);
+            let on = sender.state() == NSControlStateValueOn;
+            match sender.tag() {
+                0 => app::set_offer_edit(on),
+                1 => {
+                    if let Err(e) = permissions::set_opens_at_login(on) {
+                        alert(self.mtm(), "Couldn’t change Open at Login", &e);
+                    }
+                    refresh(self.mtm());
+                }
+                _ => app::set_auto_update(on),
+            }
+        }
+        #[unsafe(method(check:))]
+        fn check(&self, _: &AnyObject) {
+            recording(false, None);
+            updates::check(self.mtm());
+            refresh(self.mtm());
+        }
+        #[unsafe(method(access:))]
+        fn access(&self, _: &AnyObject) {
+            recording(false, None);
+            if permissions::can_capture() || NEEDS_RESTART.get() {
+                let config = NSWorkspaceOpenConfiguration::configuration();
+                config.setCreatesNewApplicationInstance(true);
+                let url = NSBundle::mainBundle().bundleURL();
+                NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(&url, &config, None);
+                NSApplication::sharedApplication(self.mtm()).terminate(None);
+            } else {
+                permissions::request_capture();
+                NEEDS_RESTART.set(true);
+                refresh(self.mtm());
+            }
+        }
+    }
+);
+
+pub fn show(mtm: MainThreadMarker) {
+    if let Some(w) = OPEN.with_borrow(|s| s.as_ref().map(|s| s.window.clone())) {
+        return front(&w);
+    }
+    let missing = !permissions::can_capture() || NEEDS_RESTART.get();
+    let height = if missing { 350.0 } else { 258.0 };
+    let w = window(mtm, "jshot", NSSize { width: 392.0, height }, NSWindowStyleMask::empty());
+    let c: Retained<Controller> =
+        unsafe { msg_send![Controller::alloc(mtm), initWithFrame: frame(0.0, 0.0, 392.0, height)] };
+    w.setContentView(Some(&c));
+    w.setDelegate(Some(ProtocolObject::from_ref(&*c)));
+    let divider = |y| {
+        let line = NSBox::initWithFrame(NSBox::alloc(mtm), frame(22.0, y, 348.0, 1.0));
+        line.setBoxType(NSBoxType::Separator);
+        c.addSubview(&line);
+    };
+    let permission = missing.then(|| {
+        let title = label(&c, "Allow Screen Recording", frame(22.0, 315.0, 220.0, 20.0));
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(14.0)));
+        let note = label(&c, "Turn on jshot in System Settings, then relaunch jshot.", frame(22.0, 280.0, 348.0, 20.0));
+        note.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        divider(261.0);
+        button(&c, "Allow…", frame(246.0, 309.0, 128.0, 32.0), &c, sel!(access:))
+    });
+    let title = label(&c, "Snip shortcut", frame(22.0, 218.0, 200.0, 20.0));
+    title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+    let hint = label(&c, HINT, frame(22.0, 198.0, 222.0, 18.0));
+    hint.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+    let shortcut = button(&c, "", frame(250.0, 203.0, 124.0, 34.0), &c, sel!(record:));
+    divider(181.0);
+    let switch = |tag, name, on, y| {
+        label(&c, name, frame(22.0, y, 280.0, 20.0));
+        let control = NSSwitch::initWithFrame(NSSwitch::alloc(mtm), frame(328.0, y - 2.0, 42.0, 25.0));
+        control.setAccessibilityLabel(Some(&NSString::from_str(name)));
+        control.setTag(tag);
+        control.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+        unsafe {
+            control.setTarget(Some(&c));
+            control.setAction(Some(sel!(toggle:)));
+        }
+        c.addSubview(&control);
+        control
+    };
+    let settings = app::settings();
+    switch(0, "Show Edit after a snip", settings.offer_edit, 147.0);
+    let login = switch(1, "Open at login", permissions::opens_at_login(), 109.0);
+    switch(2, "Update automatically", settings.auto_update, 71.0);
+    divider(54.0);
+    let status = label(&c, "", frame(22.0, 17.0, 232.0, 18.0));
+    status.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+    status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let check = button(&c, "Check Now", frame(263.0, 11.0, 111.0, 31.0), &c, sel!(check:));
+    OPEN.set(Some(Settings { window: w.clone(), shortcut, hint, status, check, login, permission }));
+    recording(false, None);
+    refresh(mtm);
+    w.center();
+    front(&w);
+    if missing {
+        poll(mtm);
+    }
+}
+
+fn poll(mtm: MainThreadMarker) {
+    if OPEN.with_borrow(|s| s.as_ref().is_some_and(|s| s.permission.is_some())) {
+        refresh(mtm);
+        if !permissions::can_capture() {
+            after(1200, poll);
+        }
+    }
+}
+
+pub fn refresh(_mtm: MainThreadMarker) {
+    use updates::Status;
+    OPEN.with_borrow(|open| {
+        let Some(s) = open else { return };
+        if let Some(b) = &s.permission
+            && (permissions::can_capture() || NEEDS_RESTART.get())
+        {
+            NEEDS_RESTART.set(true);
+            b.setTitle(ns_string!("Relaunch"));
+            b.setAccessibilityLabel(Some(ns_string!("Relaunch jshot")));
+        }
+        s.login.setState(if permissions::opens_at_login() { NSControlStateValueOn } else { NSControlStateValueOff });
+        let state = updates::status();
+        s.status.setToolTip(None);
+        s.check.setEnabled(!matches!(state, Status::Checking | Status::Installed(_)));
+        let message = match state {
+            Status::Unknown => String::new(),
+            Status::Checking => "Checking…".into(),
+            Status::UpToDate => "Up to date".into(),
+            Status::Installed(v) => format!("{v} ready to restart"),
+            Status::Failed(reason) => {
+                s.status.setToolTip(Some(&NSString::from_str(&reason)));
+                "Check failed".into()
+            }
+        };
+        let mut version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        if !message.is_empty() {
+            version.push_str(&format!("  ·  {message}"));
+        }
+        s.status.setStringValue(&NSString::from_str(&version));
+    });
+}
