@@ -1,4 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#c026d3"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">J</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#55e7f6"/><stop offset=".51" stop-color="#1089fb"/><stop offset="1" stop-color="#304ae5"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".78"/><stop offset=".6" stop-color="white" stop-opacity=".12"/><stop offset="1" stop-color="#192baa" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1="0" y1="0" x2=".2" y2="1">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#f9fdff"/><stop offset="1" stop-color="#d5ebff"/>
+    </linearGradient>
+    <path id="tile" d="M512 102C701 102 795 102 858 165S922 323 922 512 922 795 858 858 701 922 512 922 229 922 166 858 102 701 102 512 102 229 166 165 323 102 512 102Z"/>
+    <path id="finder" d="M398 283H367Q283 283 283 367V398M626 283H657Q741 283 741 367V398M741 626V657Q741 741 657 741H626M398 741H367Q283 741 283 657V626" fill="none" stroke-width="78" stroke-linecap="round"/>
+  </defs>
+  <use href="#tile" y="10" fill="#0d2167" opacity=".2"/>
+  <use href="#tile" fill="url(#blue)" stroke="url(#edge)" stroke-width="8"/>
+  <use href="#finder" y="12" stroke="#133ca5" opacity=".36"/>
+  <use href="#finder" stroke="url(#porcelain)"/>
+  <circle cx="512" cy="524" r="112" fill="#143dae" opacity=".38"/>
+  <circle cx="512" cy="512" r="112" fill="url(#porcelain)"/>
 </svg>

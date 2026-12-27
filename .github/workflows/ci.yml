@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --check
+      - run: cargo clippy -p jshot-core --all-targets --locked -- -D warnings
+      - run: cargo test -p jshot-core --locked
+
+  app:
+    name: macOS app
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: macos-${{ hashFiles('Cargo.lock') }}
+      - run: cargo clippy --release --locked -- -D warnings
+      - run: scripts/bundle.sh
+      - run: dist/jshot.app/Contents/MacOS/jshot --version
+      - run: ditto -c -k --keepParent dist/jshot.app jshot.zip
+      # A test build. It is not signed for release, so it never updates itself.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jshot
+          path: jshot.zip
+          retention-days: 7
