@@ -60,8 +60,6 @@ This is made for showing a problem instead of describing it:
   is set where text recognition still reads the smallest code.
 - **A clear voice.** The level sets itself, whether you whisper or shout. If the
   microphone gives no sound, as on a MacBook with the lid closed, jshot tells you.
-- **Visible clicks.** Each one gets a ring, so that whoever watches knows what you
-  pressed.
 
 Videos are kept in `Movies/jshot`. You can turn your voice off in Settings.
 

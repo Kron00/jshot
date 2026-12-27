@@ -69,7 +69,7 @@ fn test(dir: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(&file);
     let t = Instant::now();
     // Without a voice: asking for the microphone is up to the app.
-    let r = record::start((&screens[0], 0), &file, false, || println!("the recording ended early")).map_err(fail)?;
+    let r = record::start(&screens[0], &file, false, || println!("the recording ended early")).map_err(fail)?;
     println!("recording after {:?}", t.elapsed());
     std::thread::sleep(std::time::Duration::from_secs(3));
     let t = Instant::now();

@@ -90,10 +90,10 @@ pub struct Video {
     pub silent: bool,
 }
 
-/// Records `screen` into `file`, without any window of ours but `keep`. Returns once the first frame is in and, if
+/// Records `screen` into `file`, without any window of ours. Returns once the first frame is in and, if
 /// wanted, the microphone listens.
 pub fn start(
-    (screen, keep): (&Screen, u32),
+    screen: &Screen,
     file: &Path,
     voice: bool,
     ended: impl Fn() + Send + Sync + 'static,
@@ -110,7 +110,7 @@ pub fn start(
         // Room for one waiting frame. When the encoder is behind, frames are skipped.
         let (frames, waiting) = sync_channel(1);
         let encoder = encoder::Encoder::start(size, waiting, output.clone())?;
-        let stream = screen::Stream::start((screen.id, keep), size, frames, output.clone())?;
+        let stream = screen::Stream::start(screen.id, size, frames, output.clone())?;
         let why = match events.recv_timeout(TIMEOUT) {
             Ok(Event::FirstFrame) => return Ok((stream, encoder)),
             Ok(Event::Failed(e)) => e,

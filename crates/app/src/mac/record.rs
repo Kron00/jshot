@@ -59,9 +59,7 @@ pub fn start(mtm: MainThreadMarker) {
     TURN.set(turn);
     STATE.set(State::Starting(off.clone()));
     ui::popup::close(mtm);
-    // On screen before the engine looks: that is how it knows to leave us out,
-    // and the rings in.
-    let rings = ui::clicks::start(mtm);
+    // On screen before the engine looks: that is how it knows to leave us out.
     ui::recorder::starting(mtm, &screen);
     let voice = app::settings().voice;
     let called_off = off.clone();
@@ -73,7 +71,7 @@ pub fn start(mtm: MainThreadMarker) {
             }
             let file = sys::new_video_file().map_err(|e| Error::Failed(e.to_string()))?;
             let ended = move || on_main(move |mtm| stop_turn(mtm, turn));
-            let r = engine::start((&screen, rings), &file, microphone == Some(Microphone::Ready), ended)?;
+            let r = engine::start(&screen, &file, microphone == Some(Microphone::Ready), ended)?;
             if called_off.load(Ordering::Relaxed) {
                 let _ = r.stop();
                 let _ = std::fs::remove_file(&file);
@@ -106,7 +104,6 @@ pub fn stop(mtm: MainThreadMarker) {
     match STATE.replace(State::Saving) {
         State::On(r, screen, _) => {
             let since = Instant::now();
-            ui::clicks::stop();
             ui::recorder::stopping(mtm);
             in_background(
                 move || r.stop(),
@@ -168,7 +165,6 @@ fn failed(mtm: MainThreadMarker, e: Error) {
 
 fn over(mtm: MainThreadMarker) {
     STATE.set(State::Off);
-    ui::clicks::stop();
     ui::recorder::clear(mtm);
     sys::trim_memory();
     if let Some(then) = AFTERWARDS.take() {
