@@ -1,8 +1,9 @@
 //! Keeps jshot up to date from its GitHub releases.
 //!
 //! A few times a day jshot asks GitHub for the latest release. A newer one is
-//! downloaded, checked against jshot's own code signature and swapped in. jshot
-//! then restarts itself as soon as nothing of it is open.
+//! downloaded and checked against jshot's own code signature. As soon as nothing
+//! of jshot is open, or when it quits, the new version takes the old one's place.
+//! Not earlier: macOS stops a running app from capturing once its files change.
 //!
 //! `curl` and `ditto` do the heavy lifting. Both ship with macOS, and as separate
 //! processes they add nothing to the memory of an app that is idle all day.
@@ -34,13 +35,14 @@ pub enum Status {
     Unknown,
     Checking,
     UpToDate,
-    /// Installed. Takes over at the next quiet moment.
-    Installed(String),
+    /// Downloaded and checked. Takes over at the next quiet moment.
+    Ready(String),
     Failed(String),
 }
 
 thread_local! {
     static STATUS: RefCell<Status> = const { RefCell::new(Status::Unknown) };
+    static READY: RefCell<Option<Download>> = const { RefCell::new(None) };
 }
 
 pub fn status() -> Status {
@@ -73,29 +75,52 @@ fn every(seconds: f64, repeats: bool, f: impl Fn(MainThreadMarker) + 'static) {
 
 /// Checks now, whatever the settings say. Ends in `ui::settings::refresh`.
 pub fn check(mtm: MainThreadMarker) {
-    if matches!(status(), Status::Checking | Status::Installed(_)) {
+    if matches!(status(), Status::Checking | Status::Ready(_)) {
         return;
     }
     set_status(mtm, Status::Checking);
-    sys::in_background(install_latest, move |r| {
-        let installed = matches!(r, Ok(Some(_)));
-        set_status(
-            mtm,
-            match r {
-                Ok(Some(version)) => Status::Installed(version),
-                Ok(None) => Status::UpToDate,
-                Err(e) => Status::Failed(e),
-            },
-        );
-        if installed {
-            restart_when_idle(mtm);
+    sys::in_background(download_latest, move |r| match r {
+        Ok(Some(d)) => {
+            set_status(mtm, Status::Ready(d.version.clone()));
+            READY.set(Some(d));
+            install_when_idle(mtm);
         }
+        Ok(None) => set_status(mtm, Status::UpToDate),
+        Err(e) => set_status(mtm, Status::Failed(e)),
     });
 }
 
-/// `jshot --update`: the same, from a terminal.
+fn install_when_idle(mtm: MainThreadMarker) {
+    if app::is_idle() {
+        return install(mtm);
+    }
+    every(30.0, false, install_when_idle);
+}
+
+/// Puts the downloaded version in place and starts it.
+pub fn install(mtm: MainThreadMarker) {
+    match READY.take().map(Download::install) {
+        Some(Ok(())) => restart(mtm),
+        Some(Err(e)) => set_status(mtm, Status::Failed(e)),
+        None => {}
+    }
+}
+
+/// jshot is quitting. The next start is the new version.
+pub fn finish() {
+    if let Some(d) = READY.take() {
+        let _ = d.install();
+    }
+}
+
+/// `jshot --update`: the same at once, for testing. Not while jshot is running.
 pub fn run_once() -> i32 {
-    match install_latest() {
+    let updated = download_latest().and_then(|d| {
+        let Some(d) = d else { return Ok(None) };
+        let version = d.version.clone();
+        d.install().map(|()| Some(version))
+    });
+    match updated {
         Ok(Some(v)) => println!("updated from {VERSION} to {v}"),
         Ok(None) => println!("{VERSION} is the latest version"),
         Err(e) => {
@@ -104,13 +129,6 @@ pub fn run_once() -> i32 {
         }
     }
     0
-}
-
-fn restart_when_idle(mtm: MainThreadMarker) {
-    if app::is_idle() {
-        return restart(mtm);
-    }
-    every(30.0, false, restart_when_idle);
 }
 
 /// Quits, and starts whatever is now in jshot's place.
@@ -130,8 +148,23 @@ fn bundle() -> Result<PathBuf, String> {
     if path.extension().is_some_and(|e| e == "app") { Ok(path) } else { Err("jshot is not running as an app".into()) }
 }
 
-/// Returns the new version, or `None` if this is the latest one.
-fn install_latest() -> Result<Option<String>, String> {
+/// A newer jshot that has been checked and only needs to be put in place.
+struct Download {
+    version: String,
+    fresh: PathBuf,
+    app: PathBuf,
+    /// Removes what is left, by then the old version.
+    _stage: Stage,
+}
+
+impl Download {
+    fn install(self) -> Result<(), String> {
+        swap(&self.fresh, &self.app)
+    }
+}
+
+/// Returns `None` if this is the latest version.
+fn download_latest() -> Result<Option<Download>, String> {
     let app = bundle()?;
     // For testing the updater against a local server.
     let feed = std::env::var("JSHOT_UPDATE_FEED").unwrap_or_else(|_| LATEST.into());
@@ -141,8 +174,7 @@ fn install_latest() -> Result<Option<String>, String> {
     let stage = Stage::new(app.parent().unwrap_or(Path::new("/")))?;
     let fresh = download(&update, &stage.0)?;
     verify(&fresh, &update)?;
-    swap(&fresh, &app)?;
-    Ok(Some(update.version.to_string()))
+    Ok(Some(Download { version: update.version.to_string(), fresh, app, _stage: stage }))
 }
 
 /// A hidden folder that is removed again, whatever happens.
@@ -150,7 +182,9 @@ struct Stage(PathBuf);
 
 impl Stage {
     fn new(parent: &Path) -> Result<Stage, String> {
-        let dir = parent.join(format!(".jshot-update-{}", std::process::id()));
+        let dir = parent.join(".jshot-update");
+        // Left behind if jshot was killed while an update was waiting.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).map_err(|e| format!("cannot write to {}: {e}", parent.display()))?;
         Ok(Stage(dir))
     }

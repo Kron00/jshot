@@ -42,6 +42,11 @@ define_class!(
             ui::settings::show(self.mtm());
             false
         }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn quitting(&self, _: &NSNotification) {
+            updates::finish();
+        }
     }
 );
 

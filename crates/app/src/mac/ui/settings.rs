@@ -141,6 +141,9 @@ define_class!(
         #[unsafe(method(check:))]
         fn check(&self, _: &AnyObject) {
             recording(false, None);
+            if matches!(updates::status(), updates::Status::Ready(_)) {
+                return updates::install(self.mtm());
+            }
             updates::check(self.mtm());
             refresh(self.mtm());
         }
@@ -148,11 +151,7 @@ define_class!(
         fn access(&self, _: &AnyObject) {
             recording(false, None);
             if permissions::can_capture() || NEEDS_RESTART.get() {
-                let config = NSWorkspaceOpenConfiguration::configuration();
-                config.setCreatesNewApplicationInstance(true);
-                let url = NSBundle::mainBundle().bundleURL();
-                NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(&url, &config, None);
-                NSApplication::sharedApplication(self.mtm()).terminate(None);
+                updates::restart(self.mtm());
             } else {
                 permissions::request_capture();
                 NEEDS_RESTART.set(true);
@@ -255,12 +254,15 @@ pub fn refresh(_mtm: MainThreadMarker) {
         s.login.setState(if permissions::opens_at_login() { NSControlStateValueOn } else { NSControlStateValueOff });
         let state = updates::status();
         s.status.setToolTip(None);
-        s.check.setEnabled(!matches!(state, Status::Checking | Status::Installed(_)));
+        s.check.setEnabled(state != Status::Checking);
+        let action = if matches!(state, Status::Ready(_)) { ns_string!("Restart") } else { ns_string!("Check Now") };
+        s.check.setTitle(action);
+        s.check.setAccessibilityLabel(Some(action));
         let message = match state {
             Status::Unknown => String::new(),
             Status::Checking => "Checking…".into(),
             Status::UpToDate => "Up to date".into(),
-            Status::Installed(v) => format!("{v} ready to restart"),
+            Status::Ready(v) => format!("{v} is ready"),
             Status::Failed(reason) => {
                 s.status.setToolTip(Some(&NSString::from_str(&reason)));
                 "Check failed".into()
