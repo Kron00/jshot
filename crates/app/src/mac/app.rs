@@ -93,7 +93,9 @@ fn started(mtm: MainThreadMarker) {
     if first_run {
         save(settings()); // so that the next launch is not the first one again
     }
-    if first_run || !permissions::can_capture() {
+    if let Some(place) = updates::settings_before() {
+        ui::settings::show_at(mtm, Some(place));
+    } else if first_run || !permissions::can_capture() {
         ui::settings::show(mtm);
     }
 }

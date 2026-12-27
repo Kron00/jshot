@@ -175,7 +175,18 @@ define_class!(
     }
 );
 
+/// The top left corner of the window, if it is open.
+pub fn place() -> Option<(f64, f64)> {
+    let f = OPEN.with_borrow(|s| s.as_ref().map(|s| s.window.frame()))?;
+    Some((f.origin.x, f.origin.y + f.size.height))
+}
+
 pub fn show(mtm: MainThreadMarker) {
+    show_at(mtm, None);
+}
+
+/// Shows the window with its top left corner at `place`, or in the middle.
+pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
     if let Some(w) = OPEN.with_borrow(|s| s.as_ref().map(|s| s.window.clone())) {
         return front(&w);
     }
@@ -244,6 +255,13 @@ pub fn show(mtm: MainThreadMarker) {
     recording(false, None);
     refresh(mtm);
     w.center();
+    if let Some((x, y)) = place {
+        w.setFrameTopLeftPoint(NSPoint { x, y });
+        // That display may be gone by now.
+        if w.screen().is_none() {
+            w.center();
+        }
+    }
     front(&w);
 }
 
