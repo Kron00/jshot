@@ -1,4 +1,5 @@
 mod app;
+mod install;
 mod sys;
 mod ui;
 mod updates;

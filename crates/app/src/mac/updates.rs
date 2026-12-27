@@ -16,7 +16,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::NSApplication;
 use objc2_core_foundation::{CFRetained, CFURL};
-use objc2_foundation::{NSBundle, NSDictionary, NSString, NSTimer, ns_string};
+use objc2_foundation::{NSBundle, NSDictionary, NSString, NSTimer};
 use objc2_security::*;
 use std::cell::RefCell;
 use std::ffi::CString;
@@ -133,17 +133,32 @@ pub fn run_once() -> i32 {
 
 /// Quits, and starts whatever is now in jshot's place.
 pub fn restart(mtm: MainThreadMarker) {
-    let script = "while kill -0 $0 2>/dev/null; do sleep 0.1; done; open \"$1\"";
-    let pid = std::process::id().to_string();
     if let Ok(app) = bundle() {
-        let _ = Command::new("/bin/sh").args(["-c", script, &pid]).arg(app).spawn();
+        relaunch(mtm, &app, &[]);
+    }
+}
+
+/// Quits, and starts `app`. Returns whether that is under way.
+pub fn relaunch(mtm: MainThreadMarker, app: &Path, args: &[&str]) -> bool {
+    // Right after jshot quits, macOS may still refuse to open it (error -600).
+    let script = "while kill -0 $0 2>/dev/null; do sleep 0.1; done; \
+                  for i in 1 2 3 4 5; do open \"$@\" && break; sleep 1; done";
+    let pid = std::process::id().to_string();
+    let mut sh = Command::new("/bin/sh");
+    sh.args(["-c", script, &pid]).arg(app);
+    if !args.is_empty() {
+        sh.arg("--args").args(args);
+    }
+    let started = sh.spawn().is_ok();
+    if started {
         NSApplication::sharedApplication(mtm).terminate(None);
     }
+    started
 }
 
 // ---- Installing ----------------------------------------------------------
 
-fn bundle() -> Result<PathBuf, String> {
+pub fn bundle() -> Result<PathBuf, String> {
     let path = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string());
     if path.extension().is_some_and(|e| e == "app") { Ok(path) } else { Err("jshot is not running as an app".into()) }
 }
@@ -178,10 +193,10 @@ fn download_latest() -> Result<Option<Download>, String> {
 }
 
 /// A hidden folder that is removed again, whatever happens.
-struct Stage(PathBuf);
+pub struct Stage(pub PathBuf);
 
 impl Stage {
-    fn new(parent: &Path) -> Result<Stage, String> {
+    pub fn new(parent: &Path) -> Result<Stage, String> {
         let dir = parent.join(".jshot-update");
         // Left behind if jshot was killed while an update was waiting.
         let _ = std::fs::remove_dir_all(&dir);
@@ -196,7 +211,7 @@ impl Drop for Stage {
     }
 }
 
-fn run(c: &mut Command) -> Result<Vec<u8>, String> {
+pub fn run(c: &mut Command) -> Result<Vec<u8>, String> {
     let out = c.output().map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(out.stdout);
@@ -245,21 +260,24 @@ fn verify(fresh: &Path, update: &Update) -> Result<(), String> {
             return Err(refused());
         }
     }
-    let plist = NSString::from_str(&fresh.join("Contents/Info.plist").to_string_lossy());
-    #[allow(deprecated)]
-    let info: Option<Retained<NSDictionary<NSString, AnyObject>>> =
-        unsafe { NSDictionary::dictionaryWithContentsOfFile(&plist) };
-    let version = info
-        .and_then(|i| i.objectForKey(ns_string!("CFBundleShortVersionString")))
-        .and_then(|v| v.downcast::<NSString>().ok());
-    if version.is_none_or(|v| v.to_string() != update.version.to_string()) {
+    if info(fresh, "CFBundleShortVersionString") != Some(update.version.to_string()) {
         return Err("the download is not the version it claims to be".into());
     }
     Ok(())
 }
 
+/// Reads a text from an app's Info.plist.
+pub fn info(app: &Path, key: &str) -> Option<String> {
+    let plist = NSString::from_str(&app.join("Contents/Info.plist").to_string_lossy());
+    #[allow(deprecated)]
+    let info: Option<Retained<NSDictionary<NSString, AnyObject>>> =
+        unsafe { NSDictionary::dictionaryWithContentsOfFile(&plist) };
+    let text = info?.objectForKey(&NSString::from_str(key))?.downcast::<NSString>().ok()?;
+    Some(text.to_string())
+}
+
 /// Exchanges the two apps in one step, so there is always a working jshot.
-fn swap(fresh: &Path, app: &Path) -> Result<(), String> {
+pub fn swap(fresh: &Path, app: &Path) -> Result<(), String> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
     let (a, b) = (c(fresh)?, c(app)?);
     if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 {

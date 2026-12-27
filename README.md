@@ -26,7 +26,10 @@ the centre, or <kbd>Space</kbd> to move the area. <kbd>Esc</kbd> cancels.
 
 Choose your own shortcut in Settings. You can also turn on **Show Edit after a
 snip** there: a small popup then offers an editor with arrows, boxes, pen,
-highlighter, text, pixelate and crop.
+highlighter, text, pixelate and crop. The popup leaves after a few seconds, or
+as soon as you click somewhere else.
+
+You can hide the menu bar icon there too. Open jshot again to get Settings back.
 
 <p align="center">
   <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow and a label drawn on a chart">
@@ -36,9 +39,10 @@ highlighter, text, pixelate and crop.
 
 jshot needs macOS 14 or later, on Apple silicon or Intel.
 
-1. Download `jshot.zip` from the [latest release](https://github.com/Kron00/jshot/releases/latest),
-   open it, and move jshot to your Applications folder.
-2. Open jshot, click **Allow…**, and turn on jshot under Screen Recording.
+1. Download `jshot.zip` from the [latest release](https://github.com/Kron00/jshot/releases/latest)
+   and open it.
+2. Open jshot and click **Move to Applications**. It replaces an older copy there.
+3. Click **Allow…**, and turn on jshot under Screen Recording.
 
 jshot is not notarized by Apple yet, so macOS blocks the first launch. To allow it,
 go to System Settings → Privacy & Security and click **Open Anyway**.

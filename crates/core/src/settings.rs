@@ -12,11 +12,18 @@ pub struct Settings {
     pub offer_edit: bool,
     /// Download and install new versions without asking.
     pub auto_update: bool,
+    /// Show the icon in the menu bar. Without it, opening jshot again shows Settings.
+    pub menu_bar: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { hotkey: Hotkey::parse("cmd+shift+2").expect("valid"), offer_edit: false, auto_update: true }
+        Settings {
+            hotkey: Hotkey::parse("cmd+shift+2").expect("valid"),
+            offer_edit: false,
+            auto_update: true,
+            menu_bar: true,
+        }
     }
 }
 
@@ -43,8 +50,15 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let s = Settings { hotkey: Hotkey::parse("ctrl+opt+s").unwrap(), offer_edit: true, auto_update: false };
+        let hotkey = Hotkey::parse("ctrl+opt+s").unwrap();
+        let s = Settings { hotkey, offer_edit: true, auto_update: false, menu_bar: false };
         assert_eq!(Settings::from_json(&s.to_json()), s);
+    }
+
+    #[test]
+    fn files_from_older_versions_keep_the_icon() {
+        let s = Settings::from_json(r#"{"hotkey": "cmd+shift+2", "offer_edit": true, "auto_update": false}"#);
+        assert!(s.menu_bar && s.offer_edit && !s.auto_update);
     }
 
     #[test]

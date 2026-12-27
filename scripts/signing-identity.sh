@@ -8,7 +8,7 @@ set -euo pipefail
 
 NAME="jshot Self-Signed"
 KEYCHAIN="$HOME/Library/Keychains/jshot-signing.keychain-db"
-PASS="jshot"   # guards only this throwaway self-signed key
+PASS="jshot"   # for a throwaway key; the release key stays in GitHub's secrets
 
 if security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "$NAME"; then
   echo "Identity already exists in $KEYCHAIN"; exit 0

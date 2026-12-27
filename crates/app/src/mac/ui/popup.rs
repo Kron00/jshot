@@ -1,20 +1,30 @@
 //! A temporary, non-key panel. The front app keeps its paste shortcut.
+//! It leaves after a few seconds, or as soon as the user turns to something else.
 use super::{after, button, editor, floating, frame, label, overlay, symbol, sys};
 use crate::mac::app;
+use block2::RcBlock;
 use jshot_core::hotkey::Hotkey;
-use jshot_core::{Bitmap, Rect, Size, layout};
+use jshot_core::{Bitmap, Point, Rect, Size, layout};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::RefCell;
+use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Instant;
 use sys::hotkeys::{self, Slot};
 
+/// How long the popup stays, in milliseconds.
+const STAYS: u64 = 3000;
+/// How long it stays once a pointer that moved over it has come to rest.
+const RESTS: u64 = 1500;
+
 struct Popup {
     panel: Retained<Panel>,
+    edit: Retained<NSButton>,
+    clicks: [Option<Retained<AnyObject>>; 2],
     snip: Option<Arc<Bitmap>>,
     status: Retained<NSTextField>,
     key: Retained<NSTextField>,
@@ -51,8 +61,41 @@ define_class!(
                 close(self.mtm());
             }
         }
+
+        #[unsafe(method(otherApp:))]
+        fn other_app(&self, _: &NSNotification) { close(self.mtm()) }
     }
 );
+
+/// Closes the popup on any click that is not on Edit. Watching the mouse needs
+/// no permission, unlike watching the keyboard.
+fn watch_clicks(shown: Instant) -> [Option<Retained<AnyObject>>; 2] {
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    // Not from inside the handler, which closing removes.
+    let leave = move || after(0, move |mtm| close_if(mtm, shown));
+    let elsewhere = RcBlock::new(move |_: NonNull<NSEvent>| leave());
+    let ours = RcBlock::new(move |e: NonNull<NSEvent>| {
+        // Safety: AppKit passes a live event.
+        if !on_edit(unsafe { e.as_ref() }) {
+            leave();
+        }
+        e.as_ptr()
+    });
+    [
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &elsewhere),
+        // Safety: the handler returns the event it was given.
+        unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &ours) },
+    ]
+}
+
+fn on_edit(e: &NSEvent) -> bool {
+    OPEN.with_borrow(|s| {
+        s.as_ref().is_some_and(|p| {
+            let at = p.edit.convertPoint_fromView(e.locationInWindow(), None);
+            e.windowNumber() == p.panel.windowNumber() && p.edit.mouse_inRect(at, p.edit.bounds())
+        })
+    })
+}
 
 fn surface(panel: &NSPanel) -> Retained<NSView> {
     let mtm = panel.mtm();
@@ -116,22 +159,43 @@ pub fn show(mtm: MainThreadMarker, snip: Arc<Bitmap>, near: Rect) {
     let key = label(&content, "⌘C", frame(90.0, 13.0, 32.0, 20.0));
     key.setTextColor(Some(&NSColor::secondaryLabelColor()));
     key.setAccessibilityLabel(Some(ns_string!("Command C to copy again")));
-    button(&content, "Edit", frame(127.0, 7.0, 71.0, 32.0), &panel, sel!(edit:));
+    let edit = button(&content, "Edit", frame(127.0, 7.0, 71.0, 32.0), &panel, sel!(edit:));
     panel.orderFrontRegardless();
     key.setHidden(!hotkeys::set(Slot::Copy, Hotkey::parse("cmd+c")));
     hotkeys::set(Slot::CopyAlt, Hotkey::parse("ctrl+c"));
     let shown = Instant::now();
-    OPEN.set(Some(Popup { panel, snip: Some(snip), status, key, screen: screen.id, shown }));
-    after(6000, move |mtm| expire(mtm, shown));
+    // Command-Tab and the Dock switch apps without a click the monitors see.
+    unsafe {
+        NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
+            &panel,
+            sel!(otherApp:),
+            Some(NSWorkspaceDidActivateApplicationNotification),
+            None,
+        );
+    }
+    let clicks = watch_clicks(shown);
+    OPEN.set(Some(Popup { panel, edit, clicks, snip: Some(snip), status, key, screen: screen.id, shown }));
+    let pointer = sys::pointer(mtm);
+    after(STAYS, move |mtm| expire(mtm, shown, pointer));
 }
 
-fn expire(mtm: MainThreadMarker, shown: Instant) {
+/// A pointer on its way to Edit keeps the popup open. One that only rests there
+/// does not: the popup often appears right under it.
+fn expire(mtm: MainThreadMarker, shown: Instant, before: Point) {
     if let Some(bounds) = OPEN.with_borrow(|s| s.as_ref().filter(|p| p.shown == shown).map(|p| p.panel.frame())) {
-        if sys::from_ns(bounds, mtm).contains(sys::pointer(mtm)) {
-            after(750, move |mtm| expire(mtm, shown));
+        let now = sys::pointer(mtm);
+        if now != before && sys::from_ns(bounds, mtm).contains(now) {
+            after(RESTS, move |mtm| expire(mtm, shown, now));
         } else {
             close(mtm);
         }
+    }
+}
+
+/// Closes the popup, unless a newer one has taken its place.
+fn close_if(mtm: MainThreadMarker, shown: Instant) {
+    if OPEN.with_borrow(|s| s.as_ref().is_some_and(|p| p.shown == shown)) {
+        close(mtm);
     }
 }
 
@@ -148,11 +212,7 @@ pub fn copy(mtm: MainThreadMarker) {
     };
     clear_keys();
     app::copy(Arc::unwrap_or_clone(snip), move || {
-        after(250, move |_| {
-            if OPEN.with_borrow(|s| s.as_ref().is_some_and(|p| p.shown == shown)) {
-                close(mtm);
-            }
-        });
+        after(250, move |_| close_if(mtm, shown));
     });
 }
 
@@ -166,6 +226,12 @@ pub fn close(_mtm: MainThreadMarker) {
     overlay::clear_confirmation();
     if let Some(p) = OPEN.take() {
         clear_keys();
+        for monitor in p.clicks.iter().flatten() {
+            // Safety: these came from `watch_clicks`.
+            unsafe { NSEvent::removeMonitor(monitor) };
+        }
+        // Safety: the panel is an object like any other.
+        unsafe { NSWorkspace::sharedWorkspace().notificationCenter().removeObserver(&p.panel) };
         p.panel.orderOut(None);
         sys::trim_memory();
         super::trim_when_idle();
