@@ -48,7 +48,7 @@ After that jshot keeps itself up to date.
 ## Light and private
 
 - jshot is native Rust and AppKit: no web view, no background helpers. It
-  downloads in under 1 MB and sits idle at about 12 MB of memory, or about 30 MB
+  is a 1 MB download and sits idle at about 12 MB of memory, or about 30 MB
   once you have used the editor.
 - Captures go to your clipboard and nowhere else. The only thing jshot sends over
   the network is a check for updates, and you can turn that off.
