@@ -29,11 +29,9 @@ impl Color {
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }
 
-    /// Black or white, whichever reads better on this colour.
-    pub fn ink(self) -> Color {
-        // White is preferred until contrast clearly favours black: white digits on
-        // red or blue look right even where the raw ratio is a near tie.
-        if self.luminance() > 0.40 { rgb(0x111111) } else { Color::WHITE }
+    /// A shadow that sets text of this colour off from what is behind it.
+    pub fn shadow(self) -> Color {
+        if self.luminance() < 0.05 { Color::WHITE.with_alpha(0.7) } else { Color::BLACK.with_alpha(0.5) }
     }
 }
 
@@ -42,9 +40,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ink_is_readable() {
-        assert_eq!(rgb(0xffcc00).ink(), rgb(0x111111));
-        assert_eq!(rgb(0xff3b30).ink(), Color::WHITE);
-        assert_eq!(rgb(0x007aff).ink(), Color::WHITE);
+    fn only_dark_text_gets_a_light_shadow() {
+        assert_eq!(Color::BLACK.shadow().r, 255);
+        for c in [Color::WHITE, rgb(0xff3b30), rgb(0x007aff)] {
+            assert_eq!(c.shadow().r, 0);
+        }
     }
 }

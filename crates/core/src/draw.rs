@@ -52,8 +52,8 @@ pub struct TextRun {
     pub at: Point,
     pub size: f64,
     pub color: Color,
-    /// A soft outline that keeps text readable on any background.
-    pub outline: Color,
+    /// Keeps text readable on any background.
+    pub shadow: Color,
 }
 
 /// Cubic Bezier constant for a quarter circle.

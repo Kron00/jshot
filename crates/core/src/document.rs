@@ -310,7 +310,7 @@ impl Document {
                     at: *at,
                     size: self.font_size(&i.style),
                     color,
-                    outline: color.ink().with_alpha(0.55),
+                    shadow: color.shadow(),
                 }),
             });
         }

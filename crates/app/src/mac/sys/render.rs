@@ -94,13 +94,9 @@ pub fn font(size: f64) -> Retained<NSFont> {
     NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightSemibold })
 }
 
-fn attributed(text: &str, size: f64, color: Color, stroke: Option<(Color, f64)>) -> Retained<NSAttributedString> {
-    let mut keys: Vec<&NSString> = unsafe { vec![NSFontAttributeName, NSForegroundColorAttributeName] };
-    let mut values: Vec<Retained<AnyObject>> = vec![font(size).into(), ns_color(color).into()];
-    if let Some((c, percent)) = stroke {
-        keys.extend(unsafe { [NSStrokeColorAttributeName, NSStrokeWidthAttributeName] });
-        values.extend([Retained::<AnyObject>::from(ns_color(c)), NSNumber::new_f64(percent).into()]);
-    }
+fn attributed(text: &str, size: f64, color: Color) -> Retained<NSAttributedString> {
+    let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+    let values: [Retained<AnyObject>; 2] = [font(size).into(), ns_color(color).into()];
     let dict = NSDictionary::from_retained_objects(&keys, &values);
     unsafe {
         NSAttributedString::initWithString_attributes(
@@ -115,7 +111,7 @@ fn attributed(text: &str, size: f64, color: Color, stroke: Option<(Color, f64)>)
 pub fn measure_text(text: &str, size: f64) -> Size {
     // An empty last line still needs its height while typing.
     let text = if text.is_empty() || text.ends_with('\n') { format!("{text} ") } else { text.into() };
-    let s = attributed(&text, size, Color::BLACK, None).size();
+    let s = attributed(&text, size, Color::BLACK).size();
     Size { w: s.width.ceil(), h: s.height.ceil() }
 }
 
@@ -123,10 +119,10 @@ fn paint_text(ctx: &CGContext, t: &TextRun) {
     let ns = NSGraphicsContext::graphicsContextWithCGContext_flipped(ctx, true);
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&ns));
-    let p = NSPoint { x: t.at.x, y: t.at.y };
-    CGContext::set_line_join(Some(ctx), CGLineJoin::Round);
-    attributed(&t.text, t.size, t.color, Some((t.outline, 14.0))).drawAtPoint(p);
-    attributed(&t.text, t.size, t.color, None).drawAtPoint(p);
+    // Shadows ignore the scale of the context, so apply it here.
+    let blur = t.size * 0.16 * CGContext::ctm(Some(ctx)).a.abs();
+    CGContext::set_shadow_with_color(Some(ctx), NSSize::ZERO, blur, Some(&cg_color(t.shadow)));
+    attributed(&t.text, t.size, t.color).drawAtPoint(NSPoint { x: t.at.x, y: t.at.y });
     NSGraphicsContext::restoreGraphicsState_class();
 }
 
