@@ -1,6 +1,7 @@
 //! Raw frames of one display. macOS sends one only when something changed.
 
 use super::super::capture::{Content, Error};
+use super::encoder::Feed;
 use super::{Event, Output, ticks};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -26,7 +27,7 @@ pub struct Frame(pub CFRetained<CVImageBuffer>, pub i64);
 unsafe impl Send for Frame {}
 
 struct Watch {
-    frames: SyncSender<Frame>,
+    encoder: SyncSender<Feed>,
     output: Arc<Output>,
 }
 
@@ -51,7 +52,7 @@ define_class!(
             // No pixels: macOS only says that nothing changed.
             if let Some(pixels) = unsafe { sample.image_buffer() } {
                 let at = ticks(unsafe { sample.presentation_time_stamp() });
-                let _ = self.ivars().frames.try_send(Frame(pixels, at));
+                let _ = self.ivars().encoder.try_send(Feed::Frame(Frame(pixels, at)));
             }
         }
     }
@@ -65,7 +66,7 @@ impl Stream {
     pub fn start(
         (display, without): (u32, u32),
         (width, height): (usize, usize),
-        frames: SyncSender<Frame>,
+        encoder: SyncSender<Feed>,
         output: Arc<Output>,
     ) -> Result<Stream, Error> {
         let filter = Content::load()?.display_filter_without(display, without)?;
@@ -83,7 +84,7 @@ impl Stream {
             config.setQueueDepth(3);
             config.setShowsCursor(true);
         }
-        let watcher = Watcher::alloc().set_ivars(Watch { frames, output: output.clone() });
+        let watcher = Watcher::alloc().set_ivars(Watch { encoder, output: output.clone() });
         let watcher: Retained<Watcher> = unsafe { msg_send![super(watcher), init] };
         let stream = unsafe {
             let delegate = Some(ProtocolObject::from_ref(&*watcher));

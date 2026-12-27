@@ -7,7 +7,7 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -38,6 +38,7 @@ define_class!(
 struct Menu {
     /// In the menu bar while this is there.
     icon: RefCell<Option<Retained<NSStatusItem>>>,
+    paused: Cell<bool>,
     menu: Retained<NSMenu>,
     commands: Retained<Commands>,
     snip: Retained<NSMenuItem>,
@@ -64,13 +65,16 @@ fn dress(icon: &NSStatusItem, menu: &Menu, recording: Option<f64>) {
         button.setImage(Some(&symbol("viewfinder", "jshot")));
         button.setTitle(ns_string!(""));
         button.setAccessibilityLabel(Some(ns_string!("jshot")));
+        button.setToolTip(None);
         return;
     };
-    if icon.menu(menu.menu.mtm()).is_some() {
+    let paused = record::is_paused();
+    if menu.paused.replace(paused) != paused || icon.menu(menu.menu.mtm()).is_some() {
         icon.setMenu(None);
-        let red = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::systemRedColor());
+        let color = if paused { NSColor::systemOrangeColor() } else { NSColor::systemRedColor() };
+        let tint = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&color);
         let stop = symbol("stop.circle.fill", "Stop recording");
-        let stop = stop.imageWithSymbolConfiguration(&red).unwrap_or(stop);
+        let stop = stop.imageWithSymbolConfiguration(&tint).unwrap_or(stop);
         stop.setTemplate(false);
         button.setImage(Some(&stop));
         button.setImagePosition(NSCellImagePosition::ImageLeading);
@@ -79,10 +83,12 @@ fn dress(icon: &NSStatusItem, menu: &Menu, recording: Option<f64>) {
             button.setTarget(Some(&menu.commands));
             button.setAction(Some(sel!(stop:)));
         }
+        button.setToolTip(Some(ns_string!("Click to stop recording")));
     }
     let time = clock(seconds);
-    button.setTitle(&NSString::from_str(&time));
-    button.setAccessibilityLabel(Some(&NSString::from_str(&format!("Stop recording, {time} elapsed"))));
+    let title = if paused { format!("Paused {time}") } else { time };
+    button.setTitle(&NSString::from_str(&title));
+    button.setAccessibilityLabel(Some(&NSString::from_str(&format!("Stop recording, {title} elapsed"))));
 }
 
 /// Brings the menu bar in line with the settings.
@@ -184,7 +190,7 @@ pub fn install(mtm: MainThreadMarker) {
     item(&edit, "Select All", sel!(selectAll:), "a");
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
     MENU.with(|cell| {
-        cell.get_or_init(|| Menu { icon: RefCell::new(None), menu, commands, snip, record });
+        cell.get_or_init(|| Menu { icon: RefCell::new(None), paused: Cell::new(false), menu, commands, snip, record });
     });
     refresh();
 }

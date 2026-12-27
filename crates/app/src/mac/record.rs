@@ -17,7 +17,7 @@ enum State {
     Off,
     /// Setting `true` calls it off.
     Starting(Arc<AtomicBool>),
-    On(Recording, sys::Screen, #[expect(dead_code, reason = "held for its effect")] Awake),
+    On(Box<Recording>, sys::Screen, #[expect(dead_code, reason = "held for its effect")] Awake),
     Saving,
 }
 
@@ -37,9 +37,36 @@ pub fn is_off() -> bool {
     STATE.with_borrow(|s| matches!(s, State::Off))
 }
 
-/// How long the current recording has been running.
+/// Asks the recording that runs, if one does.
+fn running<T>(ask: impl FnOnce(&Recording) -> T) -> Option<T> {
+    STATE.with_borrow(|s| if let State::On(r, ..) = s { Some(ask(r)) } else { None })
+}
+
+/// How long the current recording is so far, without its pauses.
 pub fn elapsed() -> Option<f64> {
-    STATE.with_borrow(|s| if let State::On(r, ..) = s { Some(r.began.elapsed().as_secs_f64()) } else { None })
+    running(Recording::elapsed)
+}
+
+pub fn is_paused() -> bool {
+    running(Recording::is_paused).unwrap_or(false)
+}
+
+/// Pauses the recording, or goes on with it. A pause begins at once. The recording
+/// goes on, and says so, as soon as the microphone listens again.
+pub fn pause_or_go_on(mtm: MainThreadMarker) {
+    let since = Instant::now();
+    let Some(switch) = running(Recording::toggle) else { return };
+    ui::recorder::switched(mtm, None);
+    let turn = TURN.get();
+    in_background(
+        move || switch.settle(),
+        move |voice| {
+            if TURN.get() == turn && active() {
+                app::trace(if is_paused() { "paused" } else { "going on" }, since);
+                ui::recorder::switched(mtm, Some(voice));
+            }
+        },
+    );
 }
 
 /// Clears old videos away, unless the user wants to keep them.
@@ -94,7 +121,7 @@ pub fn start(mtm: MainThreadMarker) {
         move |r| match r {
             Ok(Some((r, microphone))) => {
                 app::trace("recording", since);
-                STATE.set(State::On(r, screen, Awake::new("Recording the screen")));
+                STATE.set(State::On(Box::new(r), screen, Awake::new("Recording the screen")));
                 ui::recorder::started(mtm, microphone);
                 if off.load(Ordering::Relaxed) {
                     stop(mtm); // in the last moment
@@ -104,6 +131,13 @@ pub fn start(mtm: MainThreadMarker) {
             Err(e) => failed(mtm, e),
         },
     );
+}
+
+/// Stops as of the press that paused the recording or went on with it: it was the
+/// first of two.
+pub fn stop_at_last_press(mtm: MainThreadMarker) {
+    running(Recording::end_at_toggle);
+    stop(mtm);
 }
 
 /// Stops, saves and copies. Does nothing if there is nothing to stop.

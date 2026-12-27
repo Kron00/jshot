@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -36,8 +36,17 @@ struct Sink {
     size: (usize, usize),
 }
 
+/// What the encoder gets to hear.
+pub enum Feed {
+    Frame(Frame),
+    /// A pause is over.
+    GoOn,
+    Stop,
+}
+
 pub struct Encoder {
-    stop: SyncSender<()>,
+    /// Has room for one frame that waits. When the encoder is behind, frames are skipped.
+    pub feed: SyncSender<Feed>,
     thread: JoinHandle<()>,
 }
 
@@ -229,45 +238,61 @@ const CALM: Duration = Duration::from_millis(150);
 const STILL: Duration = Duration::from_secs(1);
 
 impl Encoder {
-    pub fn start(size: (usize, usize), frames: Receiver<Frame>, output: Arc<Output>) -> Result<Encoder, Error> {
-        let session = Session::new(size, output)?;
-        let (stop, stopped) = sync_channel(1);
+    pub fn start(size: (usize, usize), output: Arc<Output>) -> Result<Encoder, Error> {
+        let session = Session::new(size, output.clone())?;
+        let (feed, fed) = sync_channel(1);
         let run = move || {
             let mut last: Option<Frame> = None;
             // When the last frame goes in again, if nothing changes until then.
             let mut again = Instant::now();
-            while stopped.try_recv().is_err() {
-                let wait = if last.is_some() { again.saturating_duration_since(Instant::now()) } else { STILL };
-                match (frames.recv_timeout(wait), &mut last) {
-                    (Ok(f), Some(l)) if same(&f.0, &l.0) => {
+            let mut paused = false;
+            let mut latest = i64::MIN;
+            loop {
+                let wait = match last {
+                    _ if paused => Duration::MAX,
+                    Some(_) => again.saturating_duration_since(Instant::now()),
+                    None => STILL,
+                };
+                // What to do with the last frame, and as of when.
+                let (at, calm) = match (fed.recv_timeout(wait), &mut last) {
+                    // Only kept, for the end of the pause.
+                    (Ok(Feed::Frame(f)), l) if paused && output.film.lock().unwrap().is_paused() => {
+                        *l = Some(f);
+                        continue;
+                    }
+                    (Ok(Feed::Frame(f)), Some(l)) if !paused && same(&f.0, &l.0) => {
                         // The newer one, for what `same` may have overlooked.
                         *l = f;
                         continue;
                     }
-                    (Ok(f), _) => {
-                        last = Some(f);
-                        again = Instant::now() + CALM;
-                    }
-                    (Err(RecvTimeoutError::Timeout), Some(f)) => {
-                        f.1 = now();
-                        again = Instant::now() + STILL;
-                    }
-                    (Err(RecvTimeoutError::Timeout), None) => continue,
-                    (Err(RecvTimeoutError::Disconnected), _) => break,
-                }
-                if let Some(Frame(pixels, at)) = &last {
-                    objc2::rc::autoreleasepool(|_| session.encode(pixels, *at));
+                    (Ok(Feed::Frame(f)), l) => (l.insert(f).1, CALM),
+                    // The picture may have changed in the pause.
+                    (Ok(Feed::GoOn), _) => (now(), CALM),
+                    (Err(RecvTimeoutError::Timeout), _) => (now(), STILL),
+                    (Ok(Feed::Stop) | Err(RecvTimeoutError::Disconnected), _) => break,
+                };
+                let film = output.film.lock().unwrap();
+                paused = film.is_paused();
+                let at = film.time(at);
+                drop(film);
+                if let Some(Frame(pixels, _)) = &last
+                    && !paused
+                {
+                    again = Instant::now() + calm;
+                    // Frames come a little late, so one may be older than the last.
+                    latest = at.max(latest + 1);
+                    objc2::rc::autoreleasepool(|_| session.encode(pixels, latest));
                 }
             }
             session.finish();
         };
         let thread = std::thread::Builder::new().name("jshot.encoder".into()).spawn(run);
-        Ok(Encoder { stop, thread: thread.map_err(|e| Error::Failed(e.to_string()))? })
+        Ok(Encoder { feed, thread: thread.map_err(|e| Error::Failed(e.to_string()))? })
     }
 
     /// Call after the frames have stopped. Every frame is in the file when this returns.
     pub fn finish(self) {
-        let _ = self.stop.try_send(());
+        let _ = self.feed.send(Feed::Stop);
         let _ = self.thread.join();
     }
 }

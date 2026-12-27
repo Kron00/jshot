@@ -39,7 +39,7 @@ pub fn visible() -> bool {
     OPEN.with_borrow(Option::is_some)
 }
 
-const HINT: &str = "Press twice to record the screen.";
+const HINT: &str = "Press twice to start or stop recording.";
 
 fn recording(on: bool, error: Option<&str>) {
     if RECORDING.replace(on) != on {
@@ -222,7 +222,9 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
     let hint = label(&c, HINT, frame(22.0, 350.0, 222.0, 18.0));
     hint.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     let shortcut = button(&c, "", frame(250.0, 355.0, 124.0, 34.0), &c, sel!(record:));
-    shortcut.setAccessibilityHelp(Some(ns_string!("Press once to snip, twice to record, and once more to stop.")));
+    shortcut.setAccessibilityHelp(Some(ns_string!(
+        "Press once to snip. Press twice to start or stop recording. While recording, press once to pause or continue."
+    )));
     divider(333.0);
     let switch = |tag, name, on, y| {
         label(&c, name, frame(22.0, y, 280.0, 20.0));

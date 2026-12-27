@@ -48,8 +48,11 @@ You can hide the menu bar icon there too. Open jshot again to get Settings back.
 ## Record the screen
 
 Press the shortcut **twice** to record the screen you are on, with your voice.
-Press it once more to stop. The video is on your clipboard, ready to paste into a
-chat, a ticket or an AI agent.
+Press it **twice** again to stop. The video is on your clipboard, ready to paste into
+a chat, a ticket or an AI agent.
+
+Somebody comes in? Press it **once** to pause, and once more to go on. In a pause the
+microphone is off and nothing is recorded. The video has no gap.
 
 This is made for showing a problem instead of describing it:
 

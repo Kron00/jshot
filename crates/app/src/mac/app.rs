@@ -165,9 +165,9 @@ pub fn set_auto_update(on: bool) {
 
 // ---- The shortcut --------------------------------------------------------
 
-/// One press snips. Two quick ones record the screen instead, and the next one
-/// stops that. The snip starts at the first press, so it never waits to see
-/// whether a second one comes.
+/// One press snips. Two quick ones record the screen instead. During a recording
+/// one pauses or goes on, and two stop. The first press always counts at once: it
+/// never waits to see whether a second one comes.
 fn pressed(mtm: MainThreadMarker, at: f64) {
     let now = match () {
         _ if record::active() => Now::Recording,
@@ -180,7 +180,8 @@ fn pressed(mtm: MainThreadMarker, at: f64) {
             drop_snip(mtm);
             record::start(mtm);
         }
-        Press::Stop => record::stop(mtm),
+        Press::Pause => record::pause_or_go_on(mtm),
+        Press::Stop => record::stop_at_last_press(mtm),
         Press::Nothing => {}
     }
 }
