@@ -49,6 +49,13 @@ impl Chunks {
             _ => self.0.push((at, 1)),
         }
     }
+
+    fn drop_last(&mut self) {
+        if let Some((_, n)) = self.0.last_mut() {
+            *n -= 1;
+            self.0.pop_if(|(_, n)| *n == 0);
+        }
+    }
 }
 
 pub struct Writer<W> {
@@ -140,9 +147,21 @@ impl<W: Write + Seek> Writer<W> {
         self.at
     }
 
-    /// Writes the index. The last frame shows until `end`. Returns the length
-    /// in seconds and the size of the file.
+    /// Writes the index. The last frame shows until `end`, and what came after that is
+    /// left out. Returns the length in seconds and the size of the file.
     pub fn finish(mut self, end: i64) -> Result<(f64, u64)> {
+        while self.frames.len() > 1 && self.frames.last().is_some_and(|f| f.decode >= end) {
+            self.frames.pop();
+            self.frame_chunks.drop_last();
+        }
+        if let Some(v) = self.voice {
+            let samples = (end - self.first.1) * i64::from(v.rate) / TICKS;
+            let kept = if samples > 0 { (samples + i64::from(v.priming)) as usize / PACKET as usize + 1 } else { 0 };
+            while self.packets.len() > kept {
+                self.packets.pop();
+                self.packet_chunks.drop_last();
+            }
+        }
         let end = end.max(self.frames.last().map_or(0, |f| f.decode + i64::from(f.shift)) + 1);
         let length = end - self.first.0;
         let index = self.index(length);
@@ -434,6 +453,37 @@ mod tests {
     }
 
     #[test]
+    fn what_came_after_the_end_is_left_out() {
+        let voice = Voice { rate: 24_000, bits_per_second: 32_000, priming: 2112 };
+        let fill = |w: &mut Writer<&mut Cursor<Vec<u8>>>| {
+            w.set_video(video());
+            w.set_voice(voice, 0);
+            w.frame(b"key", 0, 0, true).unwrap();
+            (0..10).for_each(|_| w.packet(b"voice").unwrap());
+            w.frame(b"a", 9000, 9000, false).unwrap();
+            w.frame(b"bc", 18000, 18000, false).unwrap();
+            w.packet(b"late").unwrap();
+        };
+        let (file, seconds) = write(fill, 9001);
+        assert_eq!(seconds, 9001.0 / 90000.0);
+        assert_eq!(table(&file, "stsz"), [0, 2, 3, 1]);
+        assert_eq!(table(&file, "stco").len(), 3, "and so are their places");
+        let sound = &file[file.windows(4).position(|w| w == b"soun").unwrap()..];
+        let sizes = sound.windows(4).position(|w| w == b"stsz").unwrap() + 4;
+        // 2400 samples and the 2112 before them take 5 packets.
+        assert_eq!(words(&sound[sizes..sizes + 12]), [0, 0, 5]);
+        // Before the voice began there is none.
+        let (file, _) = write(
+            |w| {
+                fill(w);
+                w.set_voice(voice, 20000)
+            },
+            9001,
+        );
+        assert!(!file.windows(4).any(|w| w == b"soun"));
+    }
+
+    #[test]
     fn frames_keep_their_own_times() {
         let (file, seconds) = write(
             |w| {
@@ -521,7 +571,7 @@ mod tests {
                 w.frame(b"i", 5000, 5000, true).unwrap();
                 w.frame(b"p", 5000, 5000, false).unwrap();
             },
-            0,
+            5002,
         );
         assert_eq!(table(&file, "stts")[1..3], [2, 1]);
     }

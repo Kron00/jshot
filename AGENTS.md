@@ -14,7 +14,8 @@ not finished, however good it is.
 2. **Light, always.** jshot sits in the menu bar all day. When idle it does nothing:
    no polling and no caches, and one timer that looks for updates and clears old
    videos every six hours. What a snip or a recording needs is freed when it is over.
-3. **Simple.** One shortcut: press for a snip, press twice for a video. It is copied
+3. **Simple.** One shortcut: press for a snip, press twice for a video. While
+   it records, press to pause and to go on, press twice to stop. The result is copied
    at once. Nobody should need Settings.
 4. **Few settings.** The default is what most people want. Add a switch only if
    people truly differ, and never to avoid a decision.
@@ -39,6 +40,7 @@ close, find out why before you go on.
 | Shortcut to overlay | 100 ms, 150 ms for the first one | 45 to 100 ms, 120 to 145 ms |
 | Mouse up to clipboard, area | 50 ms | 15 to 30 ms |
 | Second press to recording | 250 ms | 100 to 200 ms |
+| End of a pause to recording again | 150 ms | 20 to 70 ms |
 | Last press to video on the clipboard | 100 ms | 20 to 40 ms |
 | Memory, idle | 15 MB | 11 MB |
 | Memory, recording | 35 MB | 20 to 29 MB |
@@ -71,6 +73,10 @@ close, find out why before you go on.
 - **Unchanged frames** are skipped by comparing pixels. While the recording bar is
   left out of the video, macOS sends 30 frames a second even if nothing changes,
   and its list of changed areas is not complete.
+- **A pause stops the clock, not the recorder.** Frames and sound keep the time of the
+  Mac, and `Film` turns it into the time of the video. So picture and voice stay in
+  step however often you pause. The microphone is closed, not muted: people pause
+  because of what is said in the room.
 - **H.264, not HEVC.** HEVC is a third smaller but does not play everywhere.
 - **The signing certificate and the bundle ID** must never change. Installed copies
   would refuse updates and lose their permissions.

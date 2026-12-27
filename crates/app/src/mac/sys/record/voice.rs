@@ -39,12 +39,15 @@ struct State {
     used: usize,
     /// No more samples will come.
     over: bool,
-    /// When the first sample was spoken, and how many came since.
+    /// When in the video the first sample was spoken, and how many came since.
     first: Option<i64>,
     heard: i64,
+    /// The microphone was just turned on.
+    fresh: bool,
 }
 
 pub struct Voice {
+    /// Null while the microphone is off.
     queue: AudioQueueRef,
     state: *mut State,
 }
@@ -66,14 +69,18 @@ fn format(id: u32, flags: u32, packet_bytes: u32, frames: u32, bits: u32) -> Aud
     }
 }
 
+/// What the microphone gives us.
+fn pcm() -> AudioStreamBasicDescription {
+    format(kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 4, 1, 32)
+}
+
 impl Voice {
     /// `None` if the microphone does not work. The recording goes on without it.
     pub fn start(output: Arc<Output>) -> Option<Voice> {
         SOUND.store(false, Ordering::Relaxed);
-        let mut pcm = format(kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked, 4, 1, 32);
+        let mut pcm = pcm();
         let mut aac = format(kAudioFormatMPEG4AAC, 0, 0, PACKET, 0);
         let mut converter = null_mut();
-        let mut queue = null_mut();
         unsafe {
             if AudioConverterNew(NonNull::from(&mut pcm), NonNull::from(&mut aac), NonNull::from(&mut converter)) != 0 {
                 return None;
@@ -89,31 +96,53 @@ impl Voice {
                 over: false,
                 first: None,
                 heard: 0,
+                fresh: false,
             }));
-            let to = NonNull::from(&mut queue);
-            let made = AudioQueueNewInput(NonNull::from(&mut pcm), Some(delivered), state.cast(), None, None, 0, to);
-            let voice = Voice { queue, state };
-            if made != 0 {
-                return None;
+            let mut voice = Voice { queue: null_mut(), state };
+            voice.on().then_some(voice)
+        }
+    }
+
+    /// Turns the microphone on: the one that is the Mac's choice now. Returns false
+    /// if it does not work.
+    pub fn on(&mut self) -> bool {
+        if !self.queue.is_null() {
+            return true;
+        }
+        let mut pcm = pcm();
+        let to = NonNull::from(&mut self.queue);
+        unsafe {
+            (*self.state).fresh = true;
+            if AudioQueueNewInput(NonNull::from(&mut pcm), Some(delivered), self.state.cast(), None, None, 0, to) != 0 {
+                return false;
             }
             for _ in 0..4 {
                 let mut buffer = null_mut();
-                if AudioQueueAllocateBuffer(queue, DELIVERY * 4, NonNull::from(&mut buffer)) == 0 {
-                    AudioQueueEnqueueBuffer(queue, buffer, 0, null());
+                if AudioQueueAllocateBuffer(self.queue, DELIVERY * 4, NonNull::from(&mut buffer)) == 0 {
+                    AudioQueueEnqueueBuffer(self.queue, buffer, 0, null());
                 }
             }
-            (AudioQueueStart(queue, null()) == 0).then_some(voice)
+            AudioQueueStart(self.queue, null()) == 0
         }
+    }
+
+    /// Turns the microphone off, so that macOS shows it as off too.
+    pub fn off(&mut self) {
+        if !self.queue.is_null() {
+            unsafe {
+                AudioQueueStop(self.queue, true);
+                AudioQueueDispose(self.queue, true);
+            }
+            self.queue = null_mut();
+        }
+        LEVEL.store(0, Ordering::Relaxed);
     }
 }
 
 impl Drop for Voice {
     fn drop(&mut self) {
+        self.off();
         unsafe {
-            if !self.queue.is_null() {
-                AudioQueueStop(self.queue, true);
-                AudioQueueDispose(self.queue, true);
-            }
             // The queue is gone, so this is the only user of the state.
             let mut state = Box::from_raw(self.state);
             state.over = true;
@@ -122,7 +151,6 @@ impl Drop for Voice {
             }
             AudioConverterDispose(state.converter);
         }
-        LEVEL.store(0, Ordering::Relaxed);
     }
 }
 
@@ -149,6 +177,14 @@ unsafe extern "C-unwind" fn delivered(
 
 impl State {
     fn hear(&mut self, samples: &[f32], at: i64) {
+        let (at, samples) = {
+            let film = self.output.film.lock().unwrap();
+            let until = at + samples.len() as i64 * TICKS / i64::from(RATE);
+            (film.time(at), &samples[film.heard(at, until, samples.len())])
+        };
+        if samples.is_empty() {
+            return;
+        }
         let first = *self.first.get_or_insert_with(|| {
             let mut info = AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 };
             let mut size = size_of_val(&info) as u32;
@@ -165,12 +201,13 @@ impl State {
         if samples.iter().any(|s| *s != 0.0) {
             SOUND.store(true, Ordering::Relaxed);
         }
-        // After a pause, such as a change of microphone, silence fills the gap, so
-        // that the words stay with the picture.
+        // After a gap, such as a change of microphone, silence fills it, so that the
+        // words stay with the picture.
         let mut missing = (at - first) * i64::from(RATE) / TICKS - self.heard;
-        if missing > i64::from(RATE / 10) {
+        let fresh = std::mem::take(&mut self.fresh);
+        if missing > if fresh { 0 } else { i64::from(RATE / 10) } {
             self.heard += missing;
-            // A second at a time: the pause may have been long.
+            // A second at a time: the gap may have been long.
             while missing > 0 {
                 let some = missing.min(i64::from(RATE));
                 self.samples.resize(self.samples.len() + some as usize, 0.0);

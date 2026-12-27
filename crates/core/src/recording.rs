@@ -2,6 +2,7 @@
 //! the video is, and how a recording is described.
 
 use crate::geometry::Size;
+use std::ops::Range;
 use std::time::Duration;
 
 /// What a press of the shortcut asks for.
@@ -10,6 +11,9 @@ pub enum Press {
     Snip,
     /// The second of two quick presses. Any snip the first one began is off.
     Record,
+    /// Pause the recording, or go on with it.
+    Pause,
+    /// The second of two quick presses. The video ends at the first one.
     Stop,
     Nothing,
 }
@@ -22,8 +26,8 @@ pub enum Now {
     Recording,
 }
 
-/// A second press this soon after the first starts a recording. As long as a
-/// double-click: a snip never waits for it, so there is no need to be strict.
+/// A second press this soon after the first starts a recording, or stops one. As
+/// long as a double-click: nothing waits for it, so there is no need to be strict.
 const DOUBLE: f64 = 0.5;
 /// After a recording starts or stops, presses this soon are the same hand
 /// still tapping.
@@ -45,7 +49,8 @@ impl Presses {
         let since = at - self.last.1;
         let press = match (self.last.0, now) {
             (Press::Record | Press::Stop, _) if since < SETTLE => Press::Nothing,
-            (_, Now::Recording) => Press::Stop,
+            (Press::Pause, Now::Recording) if since < DOUBLE => Press::Stop,
+            (_, Now::Recording) => Press::Pause,
             (Press::Snip, Now::Snipping) if since < DOUBLE => Press::Record,
             (_, Now::Snipping) => Press::Nothing,
             (_, Now::Idle) => Press::Snip,
@@ -60,6 +65,48 @@ impl Presses {
 impl Default for Presses {
     fn default() -> Presses {
         Presses::new()
+    }
+}
+
+/// The clock of a video: that of the Mac, except that it stands still in a pause.
+#[derive(Debug, Default)]
+pub struct Film {
+    /// The pauses that are over: from and until.
+    pauses: Vec<(i64, i64)>,
+    /// When the current one began.
+    paused: Option<i64>,
+}
+
+impl Film {
+    pub fn pause(&mut self, at: i64) {
+        self.paused.get_or_insert(at);
+    }
+
+    pub fn go_on(&mut self, at: i64) {
+        if let Some(from) = self.paused.take() {
+            self.pauses.push((from, at.max(from)));
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+
+    fn pauses(&self) -> impl Iterator<Item = (i64, i64)> {
+        self.pauses.iter().copied().chain(self.paused.map(|from| (from, i64::MAX)))
+    }
+
+    /// The time in the video. All of a pause is the moment it began.
+    pub fn time(&self, at: i64) -> i64 {
+        at - self.pauses().map(|(from, until)| (at.min(until) - from).max(0)).sum::<i64>()
+    }
+
+    /// Which of `n` samples of sound, spoken from `from` until `until`, belong in
+    /// the video. They come in short pieces, so a pause takes the end of one or
+    /// the start of another.
+    pub fn heard(&self, from: i64, until: i64, n: usize) -> Range<usize> {
+        let kept = (self.time(until) - self.time(from)) as usize * n / (until - from).max(1) as usize;
+        if self.pauses().any(|(p, end)| (p..end).contains(&from)) { n - kept..n } else { 0..kept }
     }
 }
 
@@ -134,12 +181,24 @@ mod tests {
     }
 
     #[test]
-    fn two_quick_presses_record_and_the_next_one_stops() {
+    fn two_quick_presses_record_and_two_more_stop() {
         let mut p = Presses::new();
         assert_eq!(p.press(10.0, Now::Idle), Press::Snip);
         assert_eq!(p.press(10.2, Now::Snipping), Press::Record);
-        assert_eq!(p.press(15.0, Now::Recording), Press::Stop);
+        assert_eq!(p.press(15.0, Now::Recording), Press::Pause, "does not wait for the second one");
+        assert_eq!(p.press(15.2, Now::Recording), Press::Stop);
         assert_eq!(p.press(20.0, Now::Idle), Press::Snip);
+    }
+
+    #[test]
+    fn one_press_pauses_and_the_next_one_goes_on() {
+        let mut p = Presses::new();
+        p.press(10.0, Now::Idle);
+        p.press(10.2, Now::Snipping);
+        for at in [15.0, 16.0, 30.0, 30.6] {
+            assert_eq!(p.press(at, Now::Recording), Press::Pause);
+        }
+        assert_eq!(p.press(30.8, Now::Recording), Press::Stop, "from a pause too");
     }
 
     #[test]
@@ -187,9 +246,41 @@ mod tests {
         p.press(10.0, Now::Idle);
         p.press(10.2, Now::Snipping);
         assert_eq!(p.press(10.4, Now::Recording), Press::Nothing, "three taps still record");
-        assert_eq!(p.press(12.0, Now::Recording), Press::Stop);
-        assert_eq!(p.press(12.2, Now::Idle), Press::Nothing, "stopping with two taps takes no snip");
+        p.press(12.0, Now::Recording);
+        assert_eq!(p.press(12.2, Now::Recording), Press::Stop);
+        assert_eq!(p.press(12.4, Now::Idle), Press::Nothing, "stopping with three taps takes no snip");
         assert_eq!(p.press(13.0, Now::Idle), Press::Snip);
+    }
+
+    #[test]
+    fn a_pause_takes_no_time_in_the_video() {
+        let mut f = Film::default();
+        assert_eq!(f.time(100), 100);
+        f.pause(200);
+        f.pause(250); // already paused
+        assert!(f.is_paused());
+        assert_eq!([f.time(150), f.time(200), f.time(900)], [150, 200, 200]);
+        f.go_on(1000);
+        f.go_on(1100); // already going
+        assert!(!f.is_paused());
+        assert_eq!([f.time(150), f.time(700), f.time(1000), f.time(1010)], [150, 200, 200, 210]);
+        f.pause(1100);
+        f.go_on(2000);
+        assert_eq!([f.time(1100), f.time(1500), f.time(2001)], [300, 300, 301]);
+    }
+
+    #[test]
+    fn nothing_said_in_a_pause_is_heard() {
+        let mut f = Film::default();
+        assert_eq!(f.heard(0, 100, 50), 0..50);
+        f.pause(1000);
+        assert_eq!(f.heard(960, 1060, 50), 0..20, "until the pause");
+        assert_eq!(f.heard(1000, 1100, 50), 50..50, "none of it");
+        assert_eq!(f.heard(900, 1000, 50), 0..50, "all of it, though it came late");
+        f.go_on(2000);
+        assert_eq!(f.heard(1940, 2040, 50), 30..50, "from the end of the pause");
+        assert_eq!(f.heard(1500, 1600, 50), 50..50);
+        assert_eq!(f.heard(2000, 2100, 50), 0..50);
     }
 
     #[test]
