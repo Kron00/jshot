@@ -25,6 +25,18 @@ pub fn alert(mtm: MainThreadMarker, title: &str, text: &str) {
     a.runModal();
 }
 
+/// Offers one thing to do. Returns whether the user wants it.
+pub fn ask(mtm: MainThreadMarker, title: &str, text: &str, action: &str) -> bool {
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&NSString::from_str(title));
+    a.setInformativeText(&NSString::from_str(text));
+    a.addButtonWithTitle(&NSString::from_str(action));
+    a.addButtonWithTitle(&NSString::from_str("Not Now"));
+    #[allow(deprecated)]
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    a.runModal() == NSAlertFirstButtonReturn
+}
+
 /// Whether nothing of ours is open, so that an update may restart jshot.
 pub fn is_idle() -> bool {
     !overlay::visible() && !popup::visible() && !editor::visible() && !settings::visible()

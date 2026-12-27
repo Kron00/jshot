@@ -2,7 +2,7 @@
 
 use super::sys::capture::{self, Frozen};
 use super::sys::{self, hotkeys, in_background, pasteboard, permissions};
-use super::{ui, updates};
+use super::{install, ui, updates};
 use jshot_core::hotkey::Hotkey;
 use jshot_core::selection::Target;
 use jshot_core::settings::Settings;
@@ -59,6 +59,9 @@ pub fn run(mtm: MainThreadMarker) {
 }
 
 fn started(mtm: MainThreadMarker) {
+    if install::hand_over(mtm) {
+        return;
+    }
     let saved = std::fs::read_to_string(sys::settings_file());
     let first_run = saved.is_err();
     SETTINGS.set(saved.map_or_else(|_| Settings::default(), |s| Settings::from_json(&s)));
