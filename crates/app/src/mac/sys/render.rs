@@ -120,7 +120,7 @@ fn paint_text(ctx: &CGContext, t: &TextRun) {
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&ns));
     // Shadows ignore the scale of the context, so apply it here.
-    let blur = t.size * 0.16 * CGContext::ctm(Some(ctx)).a.abs();
+    let blur = t.size * 0.12 * CGContext::ctm(Some(ctx)).a.abs();
     CGContext::set_shadow_with_color(Some(ctx), NSSize::ZERO, blur, Some(&cg_color(t.shadow)));
     attributed(&t.text, t.size, t.color).drawAtPoint(NSPoint { x: t.at.x, y: t.at.y });
     NSGraphicsContext::restoreGraphicsState_class();

@@ -31,7 +31,7 @@ impl Color {
 
     /// A shadow that sets text of this colour off from what is behind it.
     pub fn shadow(self) -> Color {
-        if self.luminance() < 0.05 { Color::WHITE.with_alpha(0.7) } else { Color::BLACK.with_alpha(0.5) }
+        if self.luminance() < 0.05 { Color::WHITE.with_alpha(0.7) } else { Color::BLACK.with_alpha(0.35) }
     }
 }
 

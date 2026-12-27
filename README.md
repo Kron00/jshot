@@ -28,13 +28,17 @@ Choose your own shortcut in Settings. You can also turn on **Show Edit after a
 snip** there: a small popup then offers an editor with arrows, boxes, pen,
 highlighter, text, pixelate and crop.
 
+<p align="center">
+  <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow and a label drawn on a chart">
+</p>
+
 ## Install
 
 jshot needs macOS 14 or later, on Apple silicon or Intel.
 
 1. Download `jshot.zip` from the [latest release](https://github.com/Kron00/jshot/releases/latest),
    open it, and move jshot to your Applications folder.
-2. Open jshot and allow Screen Recording when it asks.
+2. Open jshot, click **Allow…**, and turn on jshot under Screen Recording.
 
 jshot is not notarized by Apple yet, so macOS blocks the first launch. To allow it,
 go to System Settings → Privacy & Security and click **Open Anyway**.
@@ -43,8 +47,9 @@ After that jshot keeps itself up to date.
 
 ## Light and private
 
-- jshot is native Rust and AppKit: no web view, no background helpers. Idle, it
-  uses about 10 MB of memory.
+- jshot is native Rust and AppKit: no web view, no background helpers. It
+  downloads in under 1 MB and sits idle at about 12 MB of memory, or about 30 MB
+  once you have used the editor.
 - Captures go to your clipboard and nowhere else. The only thing jshot sends over
   the network is a check for updates, and you can turn that off.
 
