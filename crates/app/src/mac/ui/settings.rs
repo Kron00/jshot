@@ -10,6 +10,12 @@ use objc2_foundation::*;
 use std::cell::{Cell, RefCell};
 use sys::permissions;
 
+struct Access {
+    title: Retained<NSTextField>,
+    note: Retained<NSTextField>,
+    button: Retained<NSButton>,
+}
+
 struct Settings {
     window: Retained<NSWindow>,
     shortcut: Retained<NSButton>,
@@ -17,7 +23,7 @@ struct Settings {
     status: Retained<NSTextField>,
     check: Retained<NSButton>,
     login: Retained<NSSwitch>,
-    permission: Option<Retained<NSButton>>,
+    permission: Option<Access>,
 }
 
 thread_local! {
@@ -102,8 +108,9 @@ define_class!(
             if RECORDING.get() && e.r#type() == NSEventType::KeyDown {
                 record(e);
                 true
+            } else {
+                unsafe { msg_send![super(self), performKeyEquivalent: e] }
             }
-            else { unsafe { msg_send![super(self), performKeyEquivalent: e] } }
         }
         #[unsafe(method(keyDown:))]
         fn key(&self, e: &NSEvent) {
@@ -177,7 +184,8 @@ pub fn show(mtm: MainThreadMarker) {
         let note = label(&c, "Turn on jshot in System Settings, then relaunch jshot.", frame(22.0, 280.0, 348.0, 20.0));
         note.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         divider(261.0);
-        button(&c, "Allow…", frame(246.0, 309.0, 128.0, 32.0), &c, sel!(access:))
+        let button = button(&c, "Allow…", frame(246.0, 309.0, 128.0, 32.0), &c, sel!(access:));
+        Access { title, note, button }
     });
     let title = label(&c, "Snip shortcut", frame(22.0, 218.0, 200.0, 20.0));
     title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
@@ -213,29 +221,36 @@ pub fn show(mtm: MainThreadMarker) {
     w.center();
     front(&w);
     if missing {
-        poll(mtm);
+        poll(w.windowNumber());
     }
 }
 
-fn poll(mtm: MainThreadMarker) {
-    if OPEN.with_borrow(|s| s.as_ref().is_some_and(|s| s.permission.is_some())) {
-        refresh(mtm);
-        if !permissions::can_capture() {
-            after(1200, poll);
+fn poll(window: isize) {
+    after(1200, move |mtm| {
+        if OPEN.with_borrow(|s| s.as_ref().is_some_and(|s| s.window.windowNumber() == window)) {
+            if permissions::can_capture() {
+                refresh(mtm);
+            } else {
+                poll(window);
+            }
         }
-    }
+    });
 }
 
 pub fn refresh(_mtm: MainThreadMarker) {
     use updates::Status;
     OPEN.with_borrow(|open| {
         let Some(s) = open else { return };
-        if let Some(b) = &s.permission
-            && (permissions::can_capture() || NEEDS_RESTART.get())
-        {
-            NEEDS_RESTART.set(true);
-            b.setTitle(ns_string!("Relaunch"));
-            b.setAccessibilityLabel(Some(ns_string!("Relaunch jshot")));
+        if let Some(access) = &s.permission {
+            if permissions::can_capture() {
+                NEEDS_RESTART.set(true);
+                access.title.setStringValue(ns_string!("Screen Recording allowed"));
+                access.note.setStringValue(ns_string!("Relaunch jshot to start taking screenshots."));
+            }
+            if NEEDS_RESTART.get() {
+                access.button.setTitle(ns_string!("Relaunch"));
+                access.button.setAccessibilityLabel(Some(ns_string!("Relaunch jshot")));
+            }
         }
         s.login.setState(if permissions::opens_at_login() { NSControlStateValueOn } else { NSControlStateValueOff });
         let state = updates::status();

@@ -58,7 +58,7 @@ define_class!(
                         NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
                     }
                     sys::trim_memory();
-            super::trim_when_idle();
+                    super::trim_when_idle();
                 });
             }
         }
@@ -117,7 +117,9 @@ define_class!(
         fn magnify(&self, e: &NSEvent) { self.zoom(1.0 + e.magnification(), self.point(e)); }
         #[unsafe(method(performKeyEquivalent:))]
         fn equivalent(&self, e: &NSEvent) -> bool {
-            if e.r#type() == NSEventType::KeyDown && e.modifierFlags().contains(NSEventModifierFlags::Command) {
+            let flags = e.modifierFlags();
+            if e.r#type() == NSEventType::KeyDown && flags.contains(NSEventModifierFlags::Command)
+                && !flags.intersects(NSEventModifierFlags::Option | NSEventModifierFlags::Control) {
                 match e.keyCode() {
                     24 | 69 => { self.zoom(1.25, self.view().center()); true }
                     27 | 78 => { self.zoom(0.8, self.view().center()); true }
@@ -233,6 +235,11 @@ impl Canvas {
         self.refresh();
     }
     fn key_pressed(&self, e: &NSEvent) {
+        if e.modifierFlags()
+            .intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option)
+        {
+            return;
+        }
         let step = if e.modifierFlags().contains(NSEventModifierFlags::Shift) { 10.0 } else { 1.0 };
         match e.keyCode() {
             53 => self.escape(),
