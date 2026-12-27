@@ -72,6 +72,9 @@ fn started(mtm: MainThreadMarker) {
     });
     hotkeys::set(hotkeys::Slot::Snip, Some(settings().hotkey));
     updates::start();
+    if first_run {
+        save(settings()); // so that the next launch is not the first one again
+    }
     if first_run || !permissions::can_capture() {
         ui::settings::show(mtm);
     }
