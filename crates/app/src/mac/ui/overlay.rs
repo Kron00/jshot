@@ -254,8 +254,12 @@ fn handle(e: &NSEvent, mtm: MainThreadMarker) -> bool {
 }
 
 pub fn clear_confirmation() {
-    for panel in FLASH.take() {
-        panel.orderOut(None);
+    let panels = FLASH.take();
+    if !panels.is_empty() {
+        for panel in panels {
+            panel.orderOut(None);
+        }
+        CATransaction::flush();
     }
 }
 
@@ -297,8 +301,12 @@ fn confirm(mtm: MainThreadMarker, area: Rect) {
         }
         FLASH.with_borrow_mut(|v| v.push(panel));
     }
-    after(150, |_| {
-        clear_confirmation();
+    // An earlier timeout must not cut a second confirmation short.
+    let first = FLASH.with_borrow(|v| v.first().map(|p| p.windowNumber()));
+    after(150, move |_| {
+        if FLASH.with_borrow(|v| v.first().map(|p| p.windowNumber())) == first {
+            clear_confirmation();
+        }
         super::trim_when_idle();
     });
 }
