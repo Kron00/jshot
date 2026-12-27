@@ -12,8 +12,9 @@ What jshot does, for anyone checking:
   voice switch in Settings is on. While a recording runs, the menu bar shows it, even
   if the jshot icon is hidden.
 - Screenshots go to your clipboard. They are never written to disk or sent anywhere.
-- Videos go to `Movies/jshot` and your clipboard, and are never sent anywhere. jshot
-  does not delete them.
+- Videos go to `Movies/jshot` and your clipboard, and are never sent anywhere. After
+  7 days jshot moves them to the Trash. It touches no other file, and none that you
+  renamed or moved. You can turn this off in Settings.
 - Its only network traffic is the update check: a request to `api.github.com` for
   this repository's latest release and, if that is newer, its download. You can
   turn this off in Settings.

@@ -18,6 +18,8 @@ pub struct Settings {
     pub voice: bool,
     /// Fade the recording bar out after two seconds. Otherwise it stays until the end.
     pub fade_bar: bool,
+    /// Move videos to the Trash after a week.
+    pub trash_videos: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +31,7 @@ impl Default for Settings {
             menu_bar: true,
             voice: true,
             fade_bar: false,
+            trash_videos: true,
         }
     }
 }
@@ -57,15 +60,22 @@ mod tests {
     #[test]
     fn round_trips() {
         let hotkey = Hotkey::parse("ctrl+opt+s").unwrap();
-        let s =
-            Settings { hotkey, offer_edit: true, auto_update: false, menu_bar: false, voice: false, fade_bar: true };
+        let s = Settings {
+            hotkey,
+            offer_edit: true,
+            auto_update: false,
+            menu_bar: false,
+            voice: false,
+            fade_bar: true,
+            trash_videos: false,
+        };
         assert_eq!(Settings::from_json(&s.to_json()), s);
     }
 
     #[test]
     fn files_from_older_versions_get_the_new_defaults() {
         let s = Settings::from_json(r#"{"hotkey": "cmd+shift+2", "offer_edit": true, "auto_update": false}"#);
-        assert!(s.menu_bar && s.voice && !s.fade_bar && s.offer_edit && !s.auto_update);
+        assert!(s.menu_bar && s.voice && !s.fade_bar && s.trash_videos && s.offer_edit && !s.auto_update);
     }
 
     #[test]

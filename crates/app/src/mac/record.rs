@@ -42,6 +42,13 @@ pub fn elapsed() -> Option<f64> {
     STATE.with_borrow(|s| if let State::On(r, ..) = s { Some(r.began.elapsed().as_secs_f64()) } else { None })
 }
 
+/// Clears old videos away, unless the user wants to keep them.
+pub fn tidy() {
+    if app::settings().trash_videos {
+        in_background(sys::trash_old_videos, |()| {});
+    }
+}
+
 /// Records the screen the pointer is on.
 pub fn start(mtm: MainThreadMarker) {
     if !is_off() {
@@ -167,6 +174,7 @@ fn over(mtm: MainThreadMarker) {
     STATE.set(State::Off);
     ui::recorder::clear(mtm);
     sys::trim_memory();
+    tidy();
     if let Some(then) = AFTERWARDS.take() {
         then();
     }

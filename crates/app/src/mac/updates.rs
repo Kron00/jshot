@@ -8,7 +8,7 @@
 //! `curl` and `ditto` do the heavy lifting. Both ship with macOS, and as separate
 //! processes they add nothing to the memory of an app that is idle all day.
 
-use super::{app, sys, ui};
+use super::{app, record, sys, ui};
 use block2::RcBlock;
 use jshot_core::update::{self, Update};
 use objc2::MainThreadMarker;
@@ -54,9 +54,11 @@ fn set_status(mtm: MainThreadMarker, s: Status) {
     ui::settings::refresh(mtm);
 }
 
-/// Checks soon after launch, then every six hours.
+/// Checks soon after launch, then every six hours. Old videos go at the same
+/// time, because one timer is enough.
 pub fn start() {
     let automatic = |mtm| {
+        record::tidy();
         if app::settings().auto_update {
             check(mtm);
         }
