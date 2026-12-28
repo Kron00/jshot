@@ -110,18 +110,15 @@ impl Film {
     }
 }
 
-/// The longest side of a video. Text stays sharp, and it is as much as today's
-/// models look at.
-const LONGEST: f64 = 2560.0;
 /// H.264 players stop here.
 const LIMIT: f64 = 4096.0;
 
-/// The pixels to record for a screen of `points` at `scale` pixels per point.
-/// Never less than one pixel per point, or small text would blur.
+/// The pixels to record for a screen of `points` at `scale` pixels per point: all
+/// there are. Text stays as sharp as it is, and what scrolls moves by whole pixels,
+/// which makes it cheap. If a screen has too many, one per point.
 pub fn video_size(points: Size, scale: f64) -> (usize, usize) {
-    let native = points.w.max(points.h) * scale;
-    let longest = native.min(LONGEST.max(native / scale)).min(LIMIT);
-    let shrink = longest / native * scale;
+    let longest = points.w.max(points.h);
+    let shrink = if longest * scale <= LIMIT { scale } else { (LIMIT / longest).min(1.0) };
     // Encoders want even numbers.
     let even = |v: f64| ((v * shrink / 2.0).round() as usize * 2).max(2);
     (even(points.w), even(points.h))
@@ -321,13 +318,13 @@ mod tests {
 
     #[test]
     fn videos_are_sharp_even_and_playable() {
-        // A 14-inch and a 16-inch MacBook Pro: smaller than native, more than one pixel per point.
-        assert_eq!(video_size(size(1512.0, 982.0), 2.0), (2560, 1662));
-        assert_eq!(video_size(size(1728.0, 1117.0), 2.0), (2560, 1654));
-        // Small screens stay as they are.
+        // A 14-inch and a 16-inch MacBook Pro, and screens with fewer pixels.
+        assert_eq!(video_size(size(1512.0, 982.0), 2.0), (3024, 1964));
+        assert_eq!(video_size(size(1728.0, 1117.0), 2.0), (3456, 2234));
         assert_eq!(video_size(size(1920.0, 1080.0), 1.0), (1920, 1080));
         assert_eq!(video_size(size(1080.0, 1920.0), 1.0), (1080, 1920));
-        // A 6K display keeps one pixel per point. A wider one stops at the limit.
+        // 5K and 6K displays get one pixel per point. A wider one stops at the limit.
+        assert_eq!(video_size(size(2560.0, 1440.0), 2.0), (2560, 1440));
         assert_eq!(video_size(size(3008.0, 1692.0), 2.0), (3008, 1692));
         assert_eq!(video_size(size(5120.0, 1440.0), 1.0), (4096, 1152));
         assert_eq!(video_size(size(1365.0, 767.0), 1.0), (1366, 768));

@@ -1,39 +1,28 @@
-//! Turns frames into H.264 on the video chip, set up for screens: long still
-//! stretches, sharp text, and now and then a lot of movement.
+//! Turns frames into H.264: screens on our own, films on the video chip.
 
 use super::super::capture::Error;
+use super::chip::Chip;
 use super::screen::{FRAMES_PER_SECOND, Frame};
-use super::{Event, Output, now, ticks};
+use super::{Event, Output, now};
+use jshot_core::h264::{self, Change, Films, Graft, Picture};
 use jshot_core::mp4::{TICKS, Video};
-use objc2_core_foundation::*;
-use objc2_core_media::*;
 use objc2_core_video::*;
-use objc2_video_toolbox::*;
-use std::ffi::c_void;
-use std::ptr::{NonNull, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// From 0 to 1. Measured with text recognition on scrolling code: below 0.3 it
-/// starts to misread, above it only the file grows.
-const QUALITY: f64 = 0.3;
 /// Frames between two that stand alone. Counted in frames, not in time: what
 /// matters is how many a player must decode to get anywhere, and a still screen
 /// has hardly any.
 const KEY_EVERY: i32 = 300;
+/// After this many, a frame that shows a new scene stands alone, as it costs the same.
+const KEY_AFTER: i32 = 60;
 
-/// Frames the video chip may have at once. Each holds on to a whole picture. When
-/// other apps keep the chip busy, frames are skipped instead of piling up.
-const AT_ONCE: usize = 2;
-
-struct Sink {
-    output: Arc<Output>,
-    /// Frames that the chip has right now.
-    inside: AtomicUsize,
-    size: (usize, usize),
+/// Asks for a fast core. On a slow one, frames take so long that some would be skipped.
+fn hurry() {
+    // Safety: it only concerns this thread. If it fails, things are just slower.
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0) };
 }
 
 /// What the encoder gets to hear.
@@ -50,183 +39,148 @@ pub struct Encoder {
     thread: JoinHandle<()>,
 }
 
-struct Session {
-    session: CFRetained<VTCompressionSession>,
-    /// The encoder has a pointer to this.
-    sink: Box<Sink>,
-}
-// Safety: only one thread at a time has it, and the sink may be shared.
-unsafe impl Send for Session {}
+/// A frame whose pixels can be read. Opening one takes a while, so it stays open.
+struct Pixels(Frame);
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        // No call to `encoded` comes after this.
-        unsafe { self.session.invalidate() };
+impl Pixels {
+    fn of(frame: Frame) -> Option<Pixels> {
+        // Safety: `drop` ends this.
+        let status = unsafe { CVPixelBufferLockBaseAddress(&frame.0, CVPixelBufferLockFlags::ReadOnly) };
+        (status == 0).then_some(Pixels(frame))
+    }
+
+    fn picture(&self) -> Picture<'_> {
+        let pixels = &self.0.0;
+        let plane = |p| {
+            let row = CVPixelBufferGetBytesPerRowOfPlane(pixels, p);
+            let start = CVPixelBufferGetBaseAddressOfPlane(pixels, p).cast::<u8>().cast_const();
+            // Safety: the pixels stay where they are until `drop`, and nobody writes to them.
+            (unsafe { std::slice::from_raw_parts(start, row * CVPixelBufferGetHeightOfPlane(pixels, p)) }, row)
+        };
+        let ((y, y_row), (c, c_row)) = (plane(0), plane(1));
+        Picture { y, y_row, c, c_row }
     }
 }
 
-unsafe extern "C-unwind" fn encoded(
-    sink: *mut c_void,
-    _: *mut c_void,
-    status: i32,
-    _: VTEncodeInfoFlags,
-    sample: *mut CMSampleBuffer,
-) {
-    // Safety: the session has our sink and is gone before it.
-    let sink = unsafe { &*sink.cast::<Sink>() };
-    sink.inside.fetch_sub(1, Ordering::Release);
-    let Some(sample) = (unsafe { sample.as_ref() }) else {
-        if status != 0 {
-            sink.output.fail(Error::Failed(format!("Video encoding failed, error {status}.")));
-        }
-        return;
-    };
-    unsafe {
-        let Some(data) = sample.data_buffer() else { return };
-        let mut bytes = vec![0u8; data.data_length()];
-        if bytes.is_empty() || data.copy_data_bytes(0, bytes.len(), NonNull::from(&mut bytes[..]).cast()) != 0 {
-            return;
-        }
-        let show = sample.presentation_time_stamp();
-        let decode = sample.decode_time_stamp();
-        let decode = if decode.flags.contains(CMTimeFlags::Valid) { decode } else { show };
-        let key = !depends_on_others(sample);
-        sink.output.write(|movie| {
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        unsafe { CVPixelBufferUnlockBaseAddress(&self.0.0, CVPixelBufferLockFlags::ReadOnly) };
+    }
+}
+
+struct Maker {
+    size: (usize, usize),
+    output: Arc<Output>,
+    own: h264::Encoder,
+    films: Films,
+    /// While a film plays.
+    chip: Option<Chip>,
+    /// How frames of the chip fit in.
+    graft: Option<Graft>,
+    /// Whether the chip is of no use.
+    alone: bool,
+    /// Frames since the last one that stands alone.
+    since_key: i32,
+    /// When it last looked at the screen, when that last changed, and when the last frame
+    /// shows.
+    looked: i64,
+    changed: i64,
+    latest: i64,
+    /// Which rows it looks at next.
+    turn: usize,
+}
+
+impl Maker {
+    fn write(&mut self, bytes: &[u8], at: i64, key: bool) {
+        // Frames come a little late, so one may be older than the last.
+        self.latest = at.max(self.latest + 1);
+        self.since_key = if key { 0 } else { self.since_key + 1 };
+        let (at, (width, height)) = (self.latest, self.size);
+        self.output.write(|movie| {
             let first = !movie.has_video();
             if first {
-                let config = config(sample).ok_or(std::io::Error::other("Missing video configuration."))?;
-                let (width, height) = (sink.size.0 as u16, sink.size.1 as u16);
-                movie.set_video(Video { width, height, config });
+                movie.set_video(Video { width: width as u16, height: height as u16, config: self.own.config() });
             }
-            movie.frame(&bytes, ticks(decode), ticks(show), key)?;
+            movie.frame(bytes, at, at, key)?;
             if first {
-                let _ = sink.output.events.send(Event::FirstFrame);
+                let _ = self.output.events.send(Event::FirstFrame);
             }
             Ok(())
         });
     }
-}
 
-unsafe fn depends_on_others(sample: &CMSampleBuffer) -> bool {
-    unsafe {
-        let Some(all) = sample.sample_attachments_array(false) else { return false };
-        if all.count() == 0 {
+    /// Encodes a frame if it differs from the one before. Returns whether it did.
+    fn frame(&mut self, frame: &Pixels, before: Option<&Pixels>, at: i64) -> bool {
+        let now = frame.picture();
+        let Some(before) = before.map(Pixels::picture) else {
+            let bytes = self.own.key(&now);
+            self.write(&bytes, at, true);
+            return true;
+        };
+        let change = Change::between(&now, &before, self.size, self.turn);
+        let frames = |ticks: i64| (ticks * i64::from(FRAMES_PER_SECOND) + TICKS / 2) / TICKS;
+        let film = self.films.look(change.as_ref(), frames(at - self.looked).clamp(1, 60) as u8);
+        self.looked = at;
+        self.turn += 1;
+        let Some(change) = change else { return false };
+        let soon = frames(at - self.changed) <= 2;
+        self.changed = at;
+        // On a display that is scaled to fit, nothing moves by whole pixels, and the chip is
+        // better at that. So it goes on until our own encoder has something to gain.
+        let stays = self.chip.is_some() && !change.has_moves() && self.since_key < KEY_EVERY;
+        if (film || stays) && !self.alone && self.film(frame, at) {
+            return true;
+        }
+        let back = self.chip.take().is_some();
+        let new = self.since_key >= KEY_AFTER && change.is_new_scene();
+        let key = back || new || self.since_key >= KEY_EVERY;
+        let bytes = if key { self.own.key(&now) } else { self.own.change(&now, &before, &change, soon) };
+        self.write(&bytes, at, key);
+        true
+    }
+
+    /// Encodes the last frame again, once nothing changes any more. That is when it
+    /// gets sharp.
+    fn again(&mut self, frame: &Pixels, at: i64) {
+        if self.chip.is_some() {
+            self.film(frame, at);
+        } else {
+            let bytes = self.own.sharpen(&frame.picture());
+            self.write(&bytes, at, false);
+        }
+    }
+
+    /// Lets the video chip encode a frame. Returns whether that worked.
+    fn film(&mut self, frame: &Pixels, at: i64) -> bool {
+        if self.chip.is_none() {
+            self.chip = Chip::new(self.size, KEY_EVERY).ok();
+        }
+        let Some(Ok(made)) = self.chip.as_ref().map(|c| c.encode(&frame.0.0, at.max(self.latest + 1))) else {
+            self.alone = true;
             return false;
-        }
-        let first = all.value_at_index(0).cast::<CFDictionary>();
-        let value = (*first).value(std::ptr::from_ref(kCMSampleAttachmentKey_NotSync).cast());
-        value.cast::<CFBoolean>().as_ref().is_some_and(CFBoolean::value)
-    }
-}
-
-/// What a player needs to know before the first frame, as the encoder wrote it.
-unsafe fn config(sample: &CMSampleBuffer) -> Option<Vec<u8>> {
-    unsafe {
-        let format = sample.format_description()?;
-        let atoms = format.extension(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)?;
-        let atoms = atoms.downcast_ref::<CFDictionary>()?;
-        let name = CFString::from_static_str("avcC");
-        let data = atoms.value(std::ptr::from_ref(&*name).cast()).cast::<CFData>().as_ref()?;
-        Some(data.to_vec())
-    }
-}
-
-impl Session {
-    fn new(size: (usize, usize), output: Arc<Output>) -> Result<Session, Error> {
-        let sink = Box::new(Sink { output, inside: AtomicUsize::new(0), size });
-        let mut session = null_mut();
-        let status = unsafe {
-            VTCompressionSession::create(
-                None,
-                size.0 as i32,
-                size.1 as i32,
-                kCMVideoCodecType_H264,
-                None,
-                None,
-                None,
-                Some(encoded),
-                std::ptr::from_ref(&*sink).cast_mut().cast(),
-                NonNull::from(&mut session),
-            )
         };
-        let Some(session) = NonNull::new(session).filter(|_| status == 0) else {
-            return Err(Error::Failed(format!("Couldn’t start the video encoder, error {status}.")));
-        };
-        let s = Session { session: unsafe { CFRetained::from_raw(session) }, sink };
-        // An older chip may not know all of these. It still makes a good video without.
-        let set = |key: &CFString, value: &CFType| {
-            let _ = unsafe { VTSessionSetProperty(&s.session, key, Some(value)) };
-        };
-        unsafe {
-            set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel);
-            set(kVTCompressionPropertyKey_H264EntropyMode, kVTH264EntropyMode_CABAC);
-            set(kVTCompressionPropertyKey_Quality, &CFNumber::new_f64(QUALITY));
-            set(kVTCompressionPropertyKey_MaxKeyFrameInterval, &CFNumber::new_i32(KEY_EVERY));
-            // For films this saves space. For screens it costs space, and memory too.
-            set(kVTCompressionPropertyKey_AllowFrameReordering, CFBoolean::new(false));
-            set(kVTCompressionPropertyKey_RealTime, CFBoolean::new(false));
-            set(kVTCompressionPropertyKey_ExpectedFrameRate, &CFNumber::new_i32(FRAMES_PER_SECOND));
-            set(kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2);
-            set(kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_sRGB);
-            set(kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
-        }
-        Ok(s)
-    }
-
-    fn encode(&self, pixels: &CVImageBuffer, at: i64) {
-        for _ in 0..200 {
-            if self.sink.inside.load(Ordering::Acquire) < AT_ONCE {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        let none = unsafe { kCMTimeInvalid };
-        let at = unsafe { CMTime::new(at, TICKS as i32) };
-        self.sink.inside.fetch_add(1, Ordering::Relaxed);
-        let status = unsafe { self.session.encode_frame(pixels, at, none, None, null_mut(), null_mut()) };
-        if status != 0 {
-            self.sink.inside.fetch_sub(1, Ordering::Relaxed);
-            // Better to stop and save than to go on without a picture.
-            self.sink.output.fail(Error::Failed(format!("Video encoding failed, error {status}.")));
-        }
-    }
-
-    fn finish(&self) {
-        unsafe { self.session.complete_frames(kCMTimeInvalid) };
-    }
-}
-
-/// Whether two frames show the same. While a window is left out of the video, macOS
-/// sends 30 frames a second even if nothing changes, and its list of what changed
-/// is not complete. So this looks for itself. Every other row is enough: what
-/// hides between them comes along when the last frame goes in again.
-fn same(a: &CVImageBuffer, b: &CVImageBuffer) -> bool {
-    let read = CVPixelBufferLockFlags::ReadOnly;
-    // Safety: both stay locked while their pixels are read, and nobody writes to them.
-    unsafe {
-        if CVPixelBufferLockBaseAddress(a, read) != 0 {
-            return false;
-        }
-        let same = CVPixelBufferLockBaseAddress(b, read) == 0 && {
-            let same = (0..CVPixelBufferGetPlaneCount(a)).all(|p| {
-                let plane = |i| {
-                    let start = CVPixelBufferGetBaseAddressOfPlane(i, p).cast::<u8>().cast_const();
-                    (start, CVPixelBufferGetBytesPerRowOfPlane(i, p))
-                };
-                let ((a_start, a_row), (b_start, b_row)) = (plane(a), plane(b));
-                // Brightness has one byte for each pixel, colour has two for every other one.
-                let width = CVPixelBufferGetWidthOfPlane(a, p) * if p == 0 { 1 } else { 2 };
-                (0..CVPixelBufferGetHeightOfPlane(a, p)).step_by(2).all(|y| {
-                    let a = std::slice::from_raw_parts(a_start.add(y * a_row), width);
-                    let b = std::slice::from_raw_parts(b_start.add(y * b_row), width);
-                    a == b
-                })
+        let Some(made) = made else { return true };
+        if made.key {
+            let graft =
+                Graft::new(&made.config, self.size).filter(|g| self.graft.as_ref().is_none_or(|old| old.goes_with(g)));
+            let Some(graft) = graft else {
+                self.alone = true;
+                return false;
+            };
+            let config = self.own.config_with(&graft);
+            self.output.write(|movie| {
+                movie.set_video(Video { width: self.size.0 as u16, height: self.size.1 as u16, config });
+                Ok(())
             });
-            CVPixelBufferUnlockBaseAddress(b, read);
-            same
+            self.graft = Some(graft);
+            self.own.rest();
+        }
+        let Some(bytes) = self.graft.as_mut().and_then(|g| self.own.graft(g, &made.bytes)) else {
+            self.alone = true;
+            return false;
         };
-        CVPixelBufferUnlockBaseAddress(a, read);
-        same
+        self.write(&bytes, at, made.key);
+        true
     }
 }
 
@@ -239,52 +193,73 @@ const STILL: Duration = Duration::from_secs(1);
 
 impl Encoder {
     pub fn start(size: (usize, usize), output: Arc<Output>) -> Result<Encoder, Error> {
-        let session = Session::new(size, output.clone())?;
         let (feed, fed) = sync_channel(1);
         let run = move || {
-            let mut last: Option<Frame> = None;
+            hurry();
+            let mut own = h264::Encoder::new(size);
+            own.on_thread = hurry;
+            let mut maker = Maker {
+                size,
+                output: output.clone(),
+                own,
+                films: Films::new(size),
+                chip: None,
+                graft: None,
+                alone: false,
+                since_key: 0,
+                looked: 0,
+                changed: 0,
+                latest: i64::MIN,
+                turn: 0,
+            };
+            let mut last: Option<Pixels> = None;
+            // The latest one from a pause, for its end.
+            let mut next: Option<Frame> = None;
             // When the last frame goes in again, if nothing changes until then.
             let mut again = Instant::now();
             let mut paused = false;
-            let mut latest = i64::MIN;
             loop {
                 let wait = match last {
                     _ if paused => Duration::MAX,
                     Some(_) => again.saturating_duration_since(Instant::now()),
                     None => STILL,
                 };
-                // What to do with the last frame, and as of when.
-                let (at, calm) = match (fed.recv_timeout(wait), &mut last) {
-                    // Only kept, for the end of the pause.
-                    (Ok(Feed::Frame(f)), l) if paused && output.film.lock().unwrap().is_paused() => {
-                        *l = Some(f);
-                        continue;
-                    }
-                    (Ok(Feed::Frame(f)), Some(l)) if !paused && same(&f.0, &l.0) => {
-                        // The newer one, for what `same` may have overlooked.
-                        *l = f;
-                        continue;
-                    }
-                    (Ok(Feed::Frame(f)), l) => (l.insert(f).1, CALM),
-                    // The picture may have changed in the pause.
-                    (Ok(Feed::GoOn), _) => (now(), CALM),
-                    (Err(RecvTimeoutError::Timeout), _) => (now(), STILL),
-                    (Ok(Feed::Stop) | Err(RecvTimeoutError::Disconnected), _) => break,
-                };
+                let fed = fed.recv_timeout(wait);
                 let film = output.film.lock().unwrap();
                 paused = film.is_paused();
-                let at = film.time(at);
+                let (frame, at) = match fed {
+                    Ok(Feed::Frame(f)) if paused => {
+                        next = Some(f);
+                        continue;
+                    }
+                    Ok(Feed::Frame(f)) => {
+                        let at = film.time(f.1);
+                        (Some(f), at)
+                    }
+                    // The picture may have changed in the pause.
+                    Ok(Feed::GoOn) => (next.take(), film.time(now())),
+                    Err(RecvTimeoutError::Timeout) => (None, film.time(now())),
+                    Ok(Feed::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                };
                 drop(film);
-                if let Some(Frame(pixels, _)) = &last
-                    && !paused
-                {
-                    again = Instant::now() + calm;
-                    // Frames come a little late, so one may be older than the last.
-                    latest = at.max(latest + 1);
-                    objc2::rc::autoreleasepool(|_| session.encode(pixels, latest));
+                if paused {
+                    continue;
                 }
+                objc2::rc::autoreleasepool(|_| match (frame.and_then(Pixels::of), &mut last) {
+                    (Some(f), last) => {
+                        // If they look the same, the old one stays, for a second look.
+                        if maker.frame(&f, last.as_ref(), at) {
+                            again = Instant::now() + CALM;
+                            *last = Some(f);
+                        }
+                    }
+                    (None, Some(last)) => {
+                        maker.again(last, at);
+                        again = Instant::now() + STILL;
+                    }
+                    (None, None) => {}
+                });
             }
-            session.finish();
         };
         let thread = std::thread::Builder::new().name("jshot.encoder".into()).spawn(run);
         Ok(Encoder { feed, thread: thread.map_err(|e| Error::Failed(e.to_string()))? })
