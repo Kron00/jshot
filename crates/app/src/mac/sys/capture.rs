@@ -69,7 +69,7 @@ impl Content {
         unsafe { self.0.displays() }.iter().find(|d| unsafe { d.displayID() } == id)
     }
 
-    fn window(&self, id: u32) -> Option<Retained<SCWindow>> {
+    pub(super) fn window(&self, id: u32) -> Option<Retained<SCWindow>> {
         unsafe { self.0.windows() }.iter().find(|w| unsafe { w.windowID() } == id)
     }
 
@@ -80,10 +80,13 @@ impl Content {
     }
 
     /// The same without one window.
-    pub(super) fn display_filter_without(&self, id: u32, window: u32) -> Result<Retained<SCContentFilter>, Error> {
+    pub(super) fn display_filter_without(
+        &self,
+        id: u32,
+        window: Option<&SCWindow>,
+    ) -> Result<Retained<SCContentFilter>, Error> {
         let display = self.display(id).ok_or_else(|| Error::Failed("That display is no longer connected.".into()))?;
-        let out: Vec<_> = self.window(window).into_iter().collect();
-        let out = NSArray::from_retained_slice(&out);
+        let out = window.map_or_else(NSArray::new, |w| NSArray::from_slice(&[w]));
         Ok(unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &out) })
     }
 }

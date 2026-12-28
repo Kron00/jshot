@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel};
 use std::sync::{Arc, Mutex};
 
+pub use screen::Camera;
 pub use voice::{level, sound};
 
 type Movie = Writer<BufWriter<File>>;
@@ -74,7 +75,7 @@ fn now() -> i64 {
 
 /// A recording that is running.
 pub struct Recording {
-    stream: screen::Stream,
+    camera: Arc<Camera>,
     encoder: encoder::Encoder,
     switch: Switch,
     events: Receiver<Event>,
@@ -147,23 +148,23 @@ pub fn start(
     let microphone = voice.then(|| std::thread::spawn(move || voice::Voice::start(out)));
     let run = || {
         let encoder = encoder::Encoder::start(size, output.clone())?;
-        let stream = screen::Stream::start((screen.id, without), size, encoder.feed.clone(), output.clone())?;
+        let camera = Camera::start((screen, without), size, encoder.feed.clone(), output.clone())?;
         let why = match events.recv_timeout(TIMEOUT) {
-            Ok(Event::FirstFrame) => return Ok((stream, encoder)),
+            Ok(Event::FirstFrame) => return Ok((camera, encoder)),
             Ok(Event::Failed(e)) => e,
             Err(e) => timed_out(e),
         };
-        stream.stop();
+        camera.stop();
         Err(why)
     };
     let running = run();
     let voice = microphone.and_then(|m| m.join().ok()?);
     match running {
-        Ok((stream, encoder)) => {
+        Ok((camera, encoder)) => {
             let (voice, encoder_feed) = (Arc::new(Mutex::new(voice)), encoder.feed.clone());
             let switch = Switch { output, voice, encoder: encoder_feed, paused: Arc::default() };
             Ok(Recording {
-                stream,
+                camera,
                 encoder,
                 switch,
                 events,
@@ -184,6 +185,11 @@ impl Recording {
     /// Whether the microphone is on.
     pub fn has_voice(&self) -> bool {
         self.switch.voice.lock().unwrap().is_some()
+    }
+
+    /// To turn to another screen, on a worker thread.
+    pub fn camera(&self) -> Arc<Camera> {
+        self.camera.clone()
     }
 
     /// The length of the video so far, in seconds.
@@ -217,7 +223,7 @@ impl Recording {
         // From here on nothing goes on.
         self.switch.paused.store(true, Ordering::SeqCst);
         let end = self.end.get().unwrap_or_else(|| self.switch.output.film.lock().unwrap().time(now()));
-        self.stream.stop();
+        self.camera.stop();
         let voice = self.switch.voice.lock().unwrap().take();
         let silent = voice.is_some() && !sound();
         drop(voice);

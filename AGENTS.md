@@ -51,6 +51,8 @@ Measured on an Apple silicon MacBook without voice, which adds 0.25 MB a minute.
 - The recorder settings in `sys/record/encoder.rs` and `screen.rs` come from measuring file size and OCR readability. Measure again before changing any of them.
 - Pixel comparison skips unchanged frames. When jshot excludes the recording bar from the video, macOS sends 30 frames a second even when nothing changes, and its list of changed areas is incomplete.
 - Pausing stops the video clock, not the capture stream. Frames and audio keep macOS timestamps, and `Film` maps them into video time so picture and voice stay in sync across pauses. Pausing closes the microphone instead of muting it because people pause when someone talks in the room.
+- A video keeps the size of the display it started on, because many players can't handle a size that changes. Other displays are scaled to fit, with black at the edges.
+- To follow the pointer to another display, the recorder opens a second stream and closes the first once the new one delivers a frame. Changing a running stream takes two separate calls, and frames that arrive between them may be wrong. The recorder keeps the bar's window from the start, because macOS doesn't list it while it's hidden.
 - Use H.264 instead of HEVC. HEVC files are a third smaller, but they don't play everywhere.
 - Never change the signing certificate or bundle ID. Installed copies would refuse updates and lose their permissions.
 - Keep logic in `crates/core` with tests. It has no macOS code, and `crates/app` stays thin.

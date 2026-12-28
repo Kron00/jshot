@@ -21,10 +21,10 @@ use sys::record::Video;
 
 /// A panel owns its timers. Closing it early cancels pending work, including
 /// when another panel immediately takes its place.
-pub(super) struct Timer(Retained<NSTimer>);
+pub struct Timer(Retained<NSTimer>);
 
 impl Timer {
-    pub(super) fn new(seconds: f64, repeats: bool, f: impl Fn(MainThreadMarker) + Send + 'static) -> Self {
+    pub fn new(seconds: f64, repeats: bool, f: impl Fn(MainThreadMarker) + Send + 'static) -> Self {
         let block = RcBlock::new(move |_: NonNull<NSTimer>| f(MainThreadMarker::new().unwrap()));
         // Safety: the callback is Send and scheduled on the main run loop.
         Self(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(seconds, repeats, &block) })

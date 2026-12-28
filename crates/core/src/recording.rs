@@ -1,9 +1,9 @@
 //! The rules of screen recording: what a press of the shortcut means, how big
 //! the video is, and how a recording is described.
 
-use crate::geometry::Size;
+use crate::geometry::{Rect, Size, rect};
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a press of the shortcut asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +125,42 @@ pub fn video_size(points: Size, scale: f64) -> (usize, usize) {
     // Encoders want even numbers.
     let even = |v: f64| ((v * shrink / 2.0).round() as usize * 2).max(2);
     (even(points.w), even(points.h))
+}
+
+/// Where a screen of `points` goes in a video that began on another one: in the
+/// middle and as large as fits, in pixels.
+pub fn placed(points: Size, (width, height): (usize, usize)) -> Rect {
+    let (width, height) = (width as f64, height as f64);
+    let k = (width / points.w).min(height / points.h);
+    // Colour has half the pixels of brightness, so edges go on even ones.
+    let even = |v: f64| (v / 2.0).round() * 2.0;
+    let (w, h) = (even(points.w * k).min(width), even(points.h * k).min(height));
+    rect(even((width - w) / 2.0), even((height - h) / 2.0), w, h)
+}
+
+/// The pointer has to stay on another screen this long before the video goes
+/// there. Shooting past an edge does not count.
+const STAY: Duration = Duration::from_millis(150);
+
+/// Tells when the video should follow the pointer to another screen.
+#[derive(Debug)]
+pub struct Follow {
+    on: u32,
+    since: Instant,
+}
+
+impl Follow {
+    pub fn new(screen: u32, at: Instant) -> Follow {
+        Follow { on: screen, since: at }
+    }
+
+    /// The pointer is on `screen`. Returns whether it has been for a while.
+    pub fn stays(&mut self, screen: u32, at: Instant) -> bool {
+        if self.on != screen {
+            *self = Follow::new(screen, at);
+        }
+        at.duration_since(self.since) >= STAY
+    }
 }
 
 /// How long videos stay before they go to the Trash. Long enough to paste one again.
@@ -295,6 +331,31 @@ mod tests {
         assert_eq!(video_size(size(3008.0, 1692.0), 2.0), (3008, 1692));
         assert_eq!(video_size(size(5120.0, 1440.0), 1.0), (4096, 1152));
         assert_eq!(video_size(size(1365.0, 767.0), 1.0), (1366, 768));
+    }
+
+    #[test]
+    fn another_screen_fits_into_the_video() {
+        // From a MacBook to a wide display, and the other way round.
+        assert_eq!(placed(size(1920.0, 1080.0), (2560, 1600)), rect(0.0, 80.0, 2560.0, 1440.0));
+        assert_eq!(placed(size(1440.0, 900.0), (1920, 1080)), rect(96.0, 0.0, 1728.0, 1080.0));
+        // An upright one.
+        assert_eq!(placed(size(1080.0, 1920.0), (1920, 1080)), rect(656.0, 0.0, 608.0, 1080.0));
+        // The one it began on fills it, though its size was rounded.
+        assert_eq!(placed(size(1512.0, 982.0), (2560, 1662)), rect(0.0, 0.0, 2560.0, 1662.0));
+        assert_eq!(placed(size(1365.0, 767.0), (1366, 768)), rect(0.0, 0.0, 1366.0, 768.0));
+    }
+
+    #[test]
+    fn the_video_follows_a_pointer_that_stays() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut f = Follow::new(1, start);
+        assert!(!f.stays(2, at(1000)), "just arrived");
+        assert!(!f.stays(2, at(1100)));
+        assert!(!f.stays(1, at(1200)), "went back");
+        assert!(!f.stays(2, at(1300)), "counts from the start again");
+        assert!(f.stays(2, at(1500)));
+        assert!(!f.stays(3, at(1600)));
     }
 
     #[test]
