@@ -25,6 +25,7 @@ struct Settings {
     status: Retained<NSTextField>,
     check: Retained<NSButton>,
     login: Retained<NSSwitch>,
+    fade: Retained<NSSwitch>,
     hidden: Retained<NSTextField>,
     permission: Option<Access>,
 }
@@ -146,6 +147,10 @@ define_class!(
                 }
                 5 => app::set_fade_bar(on),
                 6 => app::set_trash_videos(on),
+                7 => {
+                    app::set_draw(on);
+                    refresh(self.mtm());
+                }
                 _ => {
                     app::set_menu_bar(on);
                     refresh(self.mtm());
@@ -188,7 +193,7 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
         return front(&w);
     }
     let missing = !permissions::can_capture() || NEEDS_RESTART.get();
-    let height = if missing { 464.0 } else { 372.0 };
+    let height = if missing { 502.0 } else { 410.0 };
     let w = window(mtm, "jshot", NSSize { width: 392.0, height }, NSWindowStyleMask::empty());
     let c: Retained<Controller> =
         unsafe { msg_send![Controller::alloc(mtm), initWithFrame: frame(0.0, 0.0, 392.0, height)] };
@@ -200,12 +205,12 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
         c.addSubview(&line);
     };
     let permission = missing.then(|| {
-        let title = label(&c, "Allow Screen Recording", frame(22.0, 429.0, 220.0, 20.0));
+        let title = label(&c, "Allow Screen Recording", frame(22.0, 467.0, 220.0, 20.0));
         title.setFont(Some(&NSFont::boldSystemFontOfSize(14.0)));
-        let note = label(&c, "Turn on jshot in System Settings, then relaunch.", frame(22.0, 394.0, 348.0, 20.0));
+        let note = label(&c, "Turn on jshot in System Settings, then relaunch.", frame(22.0, 432.0, 348.0, 20.0));
         note.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-        divider(375.0);
-        let button = button(&c, "Allow…", frame(246.0, 423.0, 128.0, 32.0), &c, sel!(access:));
+        divider(413.0);
+        let button = button(&c, "Allow…", frame(246.0, 461.0, 128.0, 32.0), &c, sel!(access:));
         let poll = Timer::new(1.2, true, |mtm| {
             if permissions::can_capture() {
                 refresh(mtm);
@@ -213,15 +218,15 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
         });
         Access { title, note, button, poll: Some(poll) }
     });
-    let title = label(&c, "Screenshot shortcut", frame(22.0, 332.0, 200.0, 20.0));
+    let title = label(&c, "Screenshot shortcut", frame(22.0, 370.0, 200.0, 20.0));
     title.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-    let hint = label(&c, HINT, frame(22.0, 312.0, 222.0, 18.0));
+    let hint = label(&c, HINT, frame(22.0, 350.0, 222.0, 18.0));
     hint.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-    let shortcut = button(&c, "", frame(250.0, 317.0, 124.0, 34.0), &c, sel!(record:));
+    let shortcut = button(&c, "", frame(250.0, 355.0, 124.0, 34.0), &c, sel!(record:));
     shortcut.setAccessibilityHelp(Some(ns_string!(
         "Press once for a screenshot. Press twice to start or stop recording. While recording, press once to pause or continue."
     )));
-    divider(295.0);
+    divider(333.0);
     let switch = |tag, name, on, y| {
         label(&c, name, frame(22.0, y, 280.0, 20.0));
         let control = NSSwitch::initWithFrame(NSSwitch::alloc(mtm), frame(328.0, y - 2.0, 42.0, 25.0));
@@ -236,8 +241,9 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
         control
     };
     let settings = app::settings();
-    switch(4, "Record microphone", settings.voice, 261.0);
-    switch(5, "Fade out recording bar", settings.fade_bar, 223.0);
+    switch(4, "Record microphone", settings.voice, 299.0);
+    switch(7, "Show draw button in recording bar", settings.draw, 261.0);
+    let fade = switch(5, "Fade out recording bar", settings.fade_bar, 223.0);
     switch(6, "Move recordings to Trash after 7 days", settings.trash_videos, 185.0);
     switch(3, "Show in menu bar", settings.menu_bar, 147.0);
     let hidden = label(&c, "Reopen jshot for Settings", frame(140.0, 149.0, 180.0, 15.0));
@@ -250,7 +256,7 @@ pub fn show_at(mtm: MainThreadMarker, place: Option<(f64, f64)>) {
     status.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     status.setTextColor(Some(&NSColor::secondaryLabelColor()));
     let check = button(&c, "Check Now", frame(263.0, 11.0, 111.0, 31.0), &c, sel!(check:));
-    OPEN.set(Some(Settings { window: w.clone(), shortcut, hint, status, check, login, hidden, permission }));
+    OPEN.set(Some(Settings { window: w.clone(), shortcut, hint, status, check, login, fade, hidden, permission }));
     recording(false, None);
     refresh(mtm);
     w.center();
@@ -282,6 +288,8 @@ pub fn refresh(_mtm: MainThreadMarker) {
         }
         s.login.setState(if permissions::opens_at_login() { NSControlStateValueOn } else { NSControlStateValueOff });
         s.hidden.setHidden(app::settings().menu_bar);
+        // The button to draw is in the bar, so then it stays.
+        s.fade.setEnabled(!app::settings().draw);
         let state = updates::status();
         s.status.setToolTip(None);
         let color = if state == Status::Updated { NSColor::labelColor() } else { NSColor::secondaryLabelColor() };

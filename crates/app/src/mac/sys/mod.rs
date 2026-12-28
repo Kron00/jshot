@@ -16,11 +16,12 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSEvent, NSScreen, NSWorkspace};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFBoolean, CFString, CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSFileManager, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect, NSString,
     NSURL, ns_string,
 };
+use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
@@ -177,6 +178,27 @@ impl Drop for Awake {
     fn drop(&mut self) {
         // Safety: this came from `beginActivityWithOptions_reason`.
         unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
+}
+
+// ---- The cursor ----------------------------------------------------------
+
+/// Whether jshot may change the cursor over its own windows while another app is in front.
+/// macOS has no public way. It is looked up by name, so without it the arrow just stays.
+pub fn cursor_in_background(on: bool) {
+    type Connection = unsafe extern "C" fn() -> i32;
+    type Set = unsafe extern "C" fn(i32, i32, *const CFString, *const CFBoolean) -> i32;
+    let find = |name: &CStr| unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    let (connection, set) = (find(c"_CGSDefaultConnection"), find(c"CGSSetConnectionProperty"));
+    if connection.is_null() || set.is_null() {
+        return;
+    }
+    // Safety: not documented, but these are the types that other apps call them with.
+    unsafe {
+        let connection = std::mem::transmute::<*mut libc::c_void, Connection>(connection);
+        let set = std::mem::transmute::<*mut libc::c_void, Set>(set);
+        let me = connection();
+        set(me, me, &*CFString::from_static_str("SetsCursorInBackground"), CFBoolean::new(on));
     }
 }
 

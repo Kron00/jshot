@@ -67,9 +67,13 @@ pub enum Slot {
     Copy,
     /// Control-C while the popup is up.
     CopyAlt,
+    /// Escape while the user draws on the screen.
+    Leave,
+    /// Command-Z while the user draws on the screen.
+    Undo,
 }
 
-const SLOTS: [Slot; 3] = [Slot::Snip, Slot::Copy, Slot::CopyAlt];
+const SLOTS: [Slot; 5] = [Slot::Snip, Slot::Copy, Slot::CopyAlt, Slot::Leave, Slot::Undo];
 
 struct State {
     keys: [*mut c_void; SLOTS.len()],
@@ -77,7 +81,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { keys: [null_mut(); 3], pressed: None }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { keys: [null_mut(); SLOTS.len()], pressed: None }) };
 }
 
 extern "C" fn handler(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {

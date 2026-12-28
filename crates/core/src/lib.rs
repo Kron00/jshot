@@ -18,6 +18,7 @@ pub mod mp4;
 pub mod recording;
 pub mod selection;
 pub mod settings;
+pub mod sketch;
 pub mod update;
 pub mod voice;
 
