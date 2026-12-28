@@ -197,7 +197,8 @@ fn open(
     [status, detail, action]: [&str; 3],
     widths: [f64; 3],
 ) -> Option<Retained<NSTextField>> {
-    close(mtm);
+    // The flash that confirms this very snip goes on.
+    close_panel();
     let screen = sys::screens(mtm).into_iter().max_by(|a, b| {
         let overlap = |s: &sys::Screen| {
             let r = near.intersect(&s.frame);
@@ -314,6 +315,10 @@ fn clear_keys() {
 /// Also called before freezing a new snip. Remove even a still-fading confirmation.
 pub fn close(_mtm: MainThreadMarker) {
     overlay::clear_confirmation();
+    close_panel();
+}
+
+fn close_panel() {
     if let Some(p) = OPEN.take() {
         clear_keys();
         for monitor in p.clicks.iter().flatten() {

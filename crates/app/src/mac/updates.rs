@@ -18,7 +18,7 @@ use objc2_app_kit::NSApplication;
 use objc2_core_foundation::{CFRetained, CFURL};
 use objc2_foundation::{NSBundle, NSDictionary, NSString, NSTimer};
 use objc2_security::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -38,11 +38,15 @@ pub enum Status {
     /// Downloaded and checked. Takes over at the next quiet moment.
     Ready(String),
     Failed(String),
+    /// The user asked for an update, and this is the new version.
+    Updated,
 }
 
 thread_local! {
     static STATUS: RefCell<Status> = const { RefCell::new(Status::Unknown) };
     static READY: RefCell<Option<Download>> = const { RefCell::new(None) };
+    /// The user asked for the update under way, so the new version says that it is there.
+    static BY_HAND: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn status() -> Status {
@@ -50,6 +54,10 @@ pub fn status() -> Status {
 }
 
 fn set_status(mtm: MainThreadMarker, s: Status) {
+    if !matches!(s, Status::Checking | Status::Ready(_)) {
+        // It came to nothing. A later update in the background stays out of sight.
+        BY_HAND.set(false);
+    }
     STATUS.set(s);
     ui::settings::refresh(mtm);
 }
@@ -57,6 +65,9 @@ fn set_status(mtm: MainThreadMarker, s: Status) {
 /// Checks soon after launch, then every six hours. Old videos go at the same
 /// time, because one timer is enough.
 pub fn start() {
+    if was_by_hand() {
+        STATUS.set(Status::Updated);
+    }
     let automatic = |mtm| {
         record::tidy();
         if app::settings().auto_update {
@@ -75,8 +86,14 @@ fn every(seconds: f64, repeats: bool, f: impl Fn(MainThreadMarker) + 'static) {
     timer.setTolerance(seconds / 10.0);
 }
 
+/// The user pressed the button: checks now, or installs what is ready.
+pub fn by_hand(mtm: MainThreadMarker) {
+    BY_HAND.set(true);
+    if matches!(status(), Status::Ready(_)) { install(mtm) } else { check(mtm) }
+}
+
 /// Checks now, whatever the settings say. Ends in `ui::settings::refresh`.
-pub fn check(mtm: MainThreadMarker) {
+fn check(mtm: MainThreadMarker) {
     if matches!(status(), Status::Checking | Status::Ready(_)) {
         return;
     }
@@ -100,9 +117,9 @@ fn install_when_idle(mtm: MainThreadMarker) {
 }
 
 /// Puts the downloaded version in place and starts it.
-pub fn install(mtm: MainThreadMarker) {
+fn install(mtm: MainThreadMarker) {
     match READY.take().map(Download::install) {
-        Some(Ok(())) => restart(mtm),
+        Some(Ok(())) => restart_with(mtm, BY_HAND.get().then_some(UPDATED)),
         Some(Err(e)) => set_status(mtm, Status::Failed(e)),
         None => {}
     }
@@ -135,14 +152,36 @@ pub fn run_once() -> i32 {
 
 /// Passed to the next jshot if Settings was open, with the place of its window.
 const SETTINGS: &str = "--settings=";
+/// Passed to the next jshot if the user asked for the update.
+const UPDATED: &str = "--updated";
+/// Passed to the next jshot if neither is the case. The user must not notice.
+const QUIET: &str = "--quiet";
 
 /// Quits, and starts whatever is now in jshot's place. If Settings was open, it
 /// is again: otherwise it looks as if jshot had quit for good.
 pub fn restart(mtm: MainThreadMarker) {
+    restart_with(mtm, None);
+}
+
+fn restart_with(mtm: MainThreadMarker, updated: Option<&str>) {
     if let Ok(app) = bundle() {
         let settings = ui::settings::place().map(|(x, y)| format!("{SETTINGS}{x},{y}"));
-        relaunch(mtm, &app, settings.as_deref().as_slice());
+        let mut args: Vec<&str> = settings.as_deref().into_iter().chain(updated).collect();
+        if args.is_empty() {
+            args.push(QUIET);
+        }
+        relaunch(mtm, &app, &args);
     }
+}
+
+/// Whether jshot has just restarted itself behind the user's back.
+pub fn was_quiet() -> bool {
+    std::env::args().any(|a| a == QUIET)
+}
+
+/// Whether jshot has just updated itself because the user asked for it.
+pub fn was_by_hand() -> bool {
+    std::env::args().any(|a| a == UPDATED)
 }
 
 /// Where Settings was, if jshot has just restarted itself while it was open.
@@ -159,10 +198,12 @@ pub fn relaunch(mtm: MainThreadMarker, app: &Path, args: &[&str]) -> bool {
                   for i in $(seq 25); do open \"$@\" && break; sleep 0.2; done";
     let pid = std::process::id().to_string();
     let mut sh = Command::new("/bin/sh");
-    sh.args(["-c", script, &pid]).arg(app);
-    if !args.is_empty() {
-        sh.arg("--args").args(args);
+    sh.args(["-c", script, &pid]);
+    if args.contains(&QUIET) {
+        // In the background: the app in front keeps the keyboard.
+        sh.arg("-g");
     }
+    sh.arg(app).arg("--args").args(args);
     let started = sh.spawn().is_ok();
     if started {
         NSApplication::sharedApplication(mtm).terminate(None);

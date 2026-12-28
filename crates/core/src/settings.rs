@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Starts a snip from any app.
     pub hotkey: Hotkey,
-    /// After a snip, show a small popup with an Edit button.
-    pub offer_edit: bool,
     /// Download and install new versions without asking.
     pub auto_update: bool,
     /// Show the icon in the menu bar. Without it, opening jshot again shows Settings.
@@ -26,7 +24,6 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             hotkey: Hotkey::parse("cmd+shift+2").expect("valid"),
-            offer_edit: false,
             auto_update: true,
             menu_bar: true,
             voice: true,
@@ -53,36 +50,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_snip_only_copies_unless_asked() {
-        assert!(!Settings::default().offer_edit);
-    }
-
-    #[test]
     fn round_trips() {
         let hotkey = Hotkey::parse("ctrl+opt+s").unwrap();
-        let s = Settings {
-            hotkey,
-            offer_edit: true,
-            auto_update: false,
-            menu_bar: false,
-            voice: false,
-            fade_bar: true,
-            trash_videos: false,
-        };
+        let s =
+            Settings { hotkey, auto_update: false, menu_bar: false, voice: false, fade_bar: true, trash_videos: false };
         assert_eq!(Settings::from_json(&s.to_json()), s);
     }
 
     #[test]
     fn files_from_older_versions_get_the_new_defaults() {
         let s = Settings::from_json(r#"{"hotkey": "cmd+shift+2", "offer_edit": true, "auto_update": false}"#);
-        assert!(s.menu_bar && s.voice && !s.fade_bar && s.trash_videos && s.offer_edit && !s.auto_update);
+        assert!(s.menu_bar && s.voice && !s.fade_bar && s.trash_videos && !s.auto_update);
+        assert!(!s.to_json().contains("offer_edit"), "settings that are gone do not come back");
     }
 
     #[test]
     fn bad_files_never_break_the_app() {
         assert_eq!(Settings::from_json("not json"), Settings::default());
         assert_eq!(Settings::from_json("{}"), Settings::default());
-        let s = Settings::from_json(r#"{"hotkey": "a", "offer_edit": true}"#);
-        assert_eq!(s, Settings { offer_edit: true, ..Settings::default() }, "a bare letter would swallow typing");
+        let s = Settings::from_json(r#"{"hotkey": "a", "fade_bar": true}"#);
+        assert_eq!(s, Settings { fade_bar: true, ..Settings::default() }, "a bare letter would swallow typing");
     }
 }
