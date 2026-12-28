@@ -6,7 +6,6 @@ use super::scene::{Change, Size};
 pub struct Films {
     /// For each block, how much it looks like part of a film.
     heat: Vec<u8>,
-    size: Size,
     /// Whether there is any.
     warm: bool,
     plays: bool,
@@ -27,8 +26,7 @@ const COLD: u8 = 20;
 
 impl Films {
     pub fn new((width, height): (usize, usize)) -> Films {
-        let size = Size::new(width, height);
-        Films { heat: vec![0; size.blocks()], size, warm: false, plays: false }
+        Films { heat: vec![0; Size::new(width, height).blocks()], warm: false, plays: false }
     }
 
     /// Whether a film plays. `change` is what the latest frame changed, if anything, and
@@ -38,10 +36,9 @@ impl Films {
             self.heat.iter_mut().for_each(|h| *h = h.saturating_sub(since));
         }
         if let Some(c) = change {
-            let odd: Vec<usize> = (0..self.heat.len()).filter(|b| c.is_odd(*b, self.size)).collect();
-            let gain = if odd.len() > self.heat.len() / 4 { GAIN_MANY } else { GAIN };
-            for b in odd {
-                self.heat[b] = (self.heat[b] + gain + since.min(BREAK)).min(HOTTEST);
+            let gain = if c.odd.len() > self.heat.len() / 4 { GAIN_MANY } else { GAIN };
+            for b in &c.odd {
+                self.heat[*b] = (self.heat[*b] + gain + since.min(BREAK)).min(HOTTEST);
             }
         }
         self.warm = self.heat.iter().any(|h| *h > 0);

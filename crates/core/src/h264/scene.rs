@@ -1,6 +1,6 @@
 //! What happens on a screen from one frame to the next.
 
-use super::motion::{self, Match};
+use super::motion::{self, Match, SLACK};
 
 /// The pixels of a frame: brightness, and pairs of colours at half the size.
 #[derive(Clone, Copy)]
@@ -38,6 +38,8 @@ pub struct Change {
     pub(super) moves: Vec<(i32, i32)>,
     /// The blocks that did the first of these.
     pub(super) follows: Vec<Match>,
+    /// The blocks that changed in a way that nothing explains.
+    pub(super) odd: Vec<usize>,
     /// The part of the screen that moves: from and until, across and down.
     pub(super) pane: [usize; 4],
     /// About how many blocks show something that was not there before.
@@ -61,7 +63,7 @@ impl Change {
         // whether they changed. So a few rows are enough to see where things went.
         let glance = changes(now, before, size, GLANCE);
         let moves = motion::moves(now, before, size, &glance);
-        let mut change = Change { changed: glance, moves, follows: Vec::new(), pane: [0; 4], new: 0 };
+        let mut change = Change { changed: glance, moves, follows: Vec::new(), odd: Vec::new(), pane: [0; 4], new: 0 };
         if let Some(m) = change.moves.first() {
             change.follows = follows(now, before, *m, size);
             change.pane = pane(&change.changed, size);
@@ -76,6 +78,10 @@ impl Change {
         let [left, right, top, bottom] = change.pane.map(|v| v as i32);
         let came = |m: &(i32, i32)| (m.1.abs() * (right - left) + m.0.abs() * (bottom - top)) as usize / 16;
         change.new = change.moves.first().map_or(count, |m| count.min(came(m)));
+        change.odd = (0..size.blocks()).filter(|b| change.is_odd(*b, size)).collect();
+        if let Some(m) = change.moves.first() {
+            change.odd.retain(|b| !half_known(now, before, *m, (b % size.across * 16, b / size.across * 16)));
+        }
         Some(change)
     }
 
@@ -96,7 +102,7 @@ impl Change {
     }
 
     /// Whether the block changed and nothing that moved explains it.
-    pub(super) fn is_odd(&self, b: usize, size: Size) -> bool {
+    fn is_odd(&self, b: usize, size: Size) -> bool {
         let Some((dx, dy)) = self.moves.first() else { return self.changed[b] };
         if !self.changed[b] || self.follows[b] != Match::No {
             return false;
@@ -160,6 +166,18 @@ fn differs(now: &Picture, before: &Picture, size: Size, (x, y): (usize, usize)) 
     };
     !(same(now.y, now.y_row, before.y, before.y_row, y * 16..(y * 16 + 16).min(size.height))
         && same(now.c, now.c_row, before.c, before.c_row, y * 8..(y * 8 + 8).min(size.height / 2)))
+}
+
+/// Whether at least half of a block either stood still or moved. That is so where a drawing
+/// or a pointer stands over a page that scrolls. In a film, hardly a pixel stays the same.
+fn half_known(now: &Picture, before: &Picture, (dx, dy): (i32, i32), (x, y): (usize, usize)) -> bool {
+    let known = |i: usize| {
+        let old = |x: i32, y: i32| motion::sixteen(before, x as usize, y as usize);
+        let (x, y) = (x as i32, (y + i) as i32);
+        let (is, stood, moved) = (motion::sixteen(now, x as usize, y as usize), old(x, y), old(x + dx, y + dy));
+        (0..16).filter(|i| is[*i].abs_diff(stood[*i]).min(is[*i].abs_diff(moved[*i])) <= SLACK).count()
+    };
+    (0..16).map(known).sum::<usize>() >= 128
 }
 
 /// Which blocks show what was at another place before.

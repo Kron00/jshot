@@ -66,6 +66,24 @@ impl Screen {
         })
     }
 
+    /// With two red circles drawn on top.
+    fn with_drawing(&self) -> Screen {
+        let under = self.clone();
+        let (w, h) = self.size;
+        let ring = |x: usize, y: usize, r: f32| {
+            let (u, v) = (x as f32 - 420.0, y as f32 - 220.0);
+            ((u * u + v * v).sqrt() - r).abs() < 3.0
+        };
+        Screen::new(self.size, |x, y| {
+            let c = w * h + y / 2 * w + x / 2 * 2;
+            if ring(x, y, 150.0) || ring(x, y, 70.0) {
+                [90, 100, 225]
+            } else {
+                [under.pixels[y * w + x], under.pixels[c], under.pixels[c + 1]]
+            }
+        })
+    }
+
     /// With a film in the middle.
     fn with_film(&self, n: usize) -> Screen {
         let under = self.clone();
@@ -394,6 +412,27 @@ fn what_stands_still_leaves_no_trace_on_what_moves() {
 }
 
 #[test]
+fn a_drawing_leaves_no_trace_on_empty_space() {
+    let mut film = Film::new();
+    let (mut all, mut wrong) = (0, 0);
+    for i in 0..40 {
+        let page = Screen::page(i * 10).with_drawing();
+        film.add(page.clone());
+        let shown = film.latest();
+        for b in 0..SIZE.0 / 16 * (SIZE.1 / 16) {
+            let (x, y) = (b % (SIZE.0 / 16) * 16, b / (SIZE.0 / 16) * 16);
+            let points = || (0..256).map(|i| (y + i / 16) * SIZE.0 + x + i % 16);
+            if points().all(|i| page.pixels[i] == 30) {
+                all += 256;
+                wrong += points().filter(|i| shown.pixels[*i].abs_diff(30) > 2).count();
+            }
+        }
+    }
+    assert!(wrong * 50 < all, "{wrong} of {all} points show traces");
+    film.check();
+}
+
+#[test]
 fn what_fades_on_the_move_stays_right() {
     // It gets darker by one level with every step, too little to call it a change.
     let page = |i: usize| {
@@ -453,6 +492,8 @@ fn tells_films_from_screens() {
     assert_eq!(plays_with(12, &mut |i| page.with_film(i)), 0);
     assert_eq!(plays(&mut |i| Screen::page(i * 9)), 0);
     assert_eq!(plays(&mut |i| page.with_pointer((i * 14, i * 9))), 0);
+    // Nor is what stands still while a page scrolls below.
+    assert_eq!(plays(&mut |i| Screen::page(i * 10).with_drawing()), 0);
 }
 
 /// `chip.bin` has a film of four frames from the video chip of a Mac, 208 by 112 pixels:

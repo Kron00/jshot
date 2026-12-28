@@ -32,6 +32,10 @@ const BLURRED: u8 = 52;
 /// After that many times, the colours of a block get corrected, even on the move.
 const OFTEN: u8 = 16;
 
+/// How coarse a block counts where something that moves meets something that stands still.
+/// What is wrong there would go on with what moves, so it gets another look.
+const LOOSE: u8 = 51;
+
 /// How many levels too bright or too dark a block may get on the move.
 const FADES: i32 = 3;
 /// An error is worth a correction if it weighs as much as this many bits.
@@ -43,6 +47,11 @@ const EVEN: i32 = 24;
 /// How much of an error one bit is worth.
 fn weight(qp: i32) -> f32 {
     0.85 * 2f32.powf((qp - 12) as f32 / 3.0)
+}
+
+/// How coarse a block is that got a good look.
+fn fine(even: bool, qp: i32) -> u8 {
+    (if even { qp.min(EVEN) } else { qp }) as u8
 }
 
 /// All that the slices of a frame share.
@@ -96,6 +105,25 @@ impl Frame<'_> {
             }
         }
         b
+    }
+
+    /// Whether a block that lies all on screen is of one single colour.
+    fn is_even(&self, (x, y): (usize, usize)) -> bool {
+        let mut ends = [[255u8, 0u8]; 3];
+        // Most blocks that are not show it in their first rows.
+        for i in 0..8 {
+            let mut see = |k: usize, v: u8| ends[k] = [ends[k][0].min(v), ends[k][1].max(v)];
+            for j in 0..2 {
+                let row = motion::sixteen(self.now, x * 16, y * 16 + i * 2 + j);
+                row.iter().for_each(|v| see(0, *v));
+            }
+            let row = &self.now.c[(y * 8 + i) * self.now.c_row + x * 16..][..16];
+            row.iter().enumerate().for_each(|(k, v)| see(1 + k % 2, *v));
+            if ends.iter().any(|[low, high]| high - low > SLACK) {
+                return false;
+            }
+        }
+        true
     }
 
     /// The rows of a block that show just what was at another place before.
@@ -341,7 +369,7 @@ impl<'a> Slice<'a> {
                 && self.f.is_still(self.row * across + b)
                 && self.f.how == How::Change
             {
-                let least = self.f.sharp as u8 + 1;
+                let least = self.f.sharp as u8 + 2;
                 self.rough[b] = self.rough[b].map(|r| r.max(least));
             }
         }
@@ -411,6 +439,17 @@ impl<'a> Slice<'a> {
                     return None;
                 }
                 let mut rough = self.roughest(at, m);
+                // Once is enough on the move. At rest, it gets another look.
+                let seen = f.sharp as u8 + 1;
+                let even = i32::from(rough[0]) > EVEN && rough[0] != seen && f.is_even(at);
+                if even || rough[0] == LOOSE {
+                    if self.is_stained(at, m, even) {
+                        return None;
+                    }
+                    rough = [seen, if rough[1] == LOOSE { seen } else { rough[1] }];
+                } else if i32::from(rough[0]) <= EVEN && how == Match::Close {
+                    rough[0] = seen;
+                }
                 if rough[1] > BLURRED + OFTEN {
                     if self.faded(at, m) as f32 > weight(f.sharp) * WORTH {
                         self.faded = Some((m, rough[0]));
@@ -598,7 +637,7 @@ impl<'a> Slice<'a> {
             let now = f.block(at.0, at.1);
             self.set_qp(&now, f.sharp);
             let c = self.fresh(x, y, &now);
-            self.store(x, y, &c.pixels, [f.sharp as u8; 2]);
+            self.store(x, y, &c.pixels, [fine(self.even, f.sharp); 2]);
             self.busy[y * f.size.across + x] = 0;
             return c;
         }
@@ -655,7 +694,8 @@ impl<'a> Slice<'a> {
         let mut best = Choice::new(Kind::Copy);
         (best.note, best.pixels) = (self.aim(near.0, skip), self.copy(at, near.0));
         best.cost = whole(&best.pixels, f32::INFINITY) + self.weight * self.fare(&best.note);
-        let mut kept = [qp as u8; 2];
+        let good = [fine(self.even, qp); 2];
+        let mut kept = good;
         // Right after a frame that stands alone, that is the last frame, and players know.
         if let Some((pixels, rough)) = f.past.get(b).filter(|_| !still && !f.past.just_now) {
             let guess = self.guess(x, y, true);
@@ -683,7 +723,7 @@ impl<'a> Slice<'a> {
                 }
             }
             if anew {
-                kept = [qp as u8; 2];
+                kept = good;
                 self.busy[y * f.size.across + x] = if still { 0 } else { SETTLED };
             }
         }
@@ -702,6 +742,15 @@ impl<'a> Slice<'a> {
         let off =
             |i: usize| bright(motion::sixteen(self.f.now, x * 16, y * 16 + i)) - bright(&self.old_y(v + i)[u..][..16]);
         (2..16).step_by(4).map(off).sum::<i32>().abs() > 64 * FADES
+    }
+
+    /// Whether something is left on a copy from there that does not belong to it. It shows
+    /// the most where all is of one colour.
+    fn is_stained(&self, (x, y): (usize, usize), (dx, dy): (i32, i32), even: bool) -> bool {
+        let (u, v) = ((x as i32 * 16 + dx) as usize, (y as i32 * 16 + dy) as usize);
+        let wrong = |i| error(&self.old_y(v + i)[u..][..16], motion::sixteen(self.f.now, x * 16, y * 16 + i));
+        let wrong = (0..16).map(wrong).sum::<u32>() + self.faded((x, y), (dx, dy));
+        wrong as f32 > weight(i32::from(fine(even, self.f.sharp))) * WORTH
     }
 
     /// How wrong the brightness of a copy from there is. Gives up at `most`.
@@ -728,7 +777,8 @@ impl<'a> Slice<'a> {
         let at = (x, self.row + y);
         let main = *self.f.moves.first()?;
         let (stay, go) = (self.f.rows(at, (0, 0)), self.f.rows(at, main));
-        if stay | go != u16::MAX {
+        // All of it moved, or there is more to it.
+        if go == u16::MAX || stay | go != u16::MAX {
             return None;
         }
         // The first row is the lowest bit.
@@ -756,8 +806,7 @@ impl<'a> Slice<'a> {
         if self.cost(&c, &now, 0.0) > self.weight * WORTH {
             c = self.corrected(&c, &now, true);
         }
-        // At rest, it gets another look.
-        self.store(x, y, &c.pixels, [51; 2]);
+        self.store(x, y, &c.pixels, [LOOSE; 2]);
         Some(c)
     }
 
