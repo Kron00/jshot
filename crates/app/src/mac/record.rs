@@ -5,6 +5,7 @@ use super::sys::permissions::{self, Microphone};
 use super::sys::record::{self as engine, Recording, Video};
 use super::sys::{self, Awake, in_background, on_main, pasteboard};
 use super::{app, ui};
+use jshot_core::recording::Follow;
 use objc2::MainThreadMarker;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -17,9 +18,21 @@ enum State {
     Off,
     /// Setting `true` calls it off.
     Starting(Arc<AtomicBool>),
-    On(Box<Recording>, sys::Screen, #[expect(dead_code, reason = "held for its effect")] Awake),
+    On(Box<Recording>, View),
     Saving,
 }
+
+/// What a recording shows.
+struct View {
+    screen: sys::Screen,
+    follow: Follow,
+    /// On the way to another screen.
+    turning: bool,
+    _held: (ui::popup::Timer, Awake),
+}
+
+/// Seconds between two looks at which screen the pointer is on.
+const LOOK: f64 = 0.1;
 
 thread_local! {
     static STATE: RefCell<State> = const { RefCell::new(State::Off) };
@@ -69,6 +82,46 @@ pub fn pause_or_go_on(mtm: MainThreadMarker) {
     );
 }
 
+/// Goes to the screen the pointer is on, once it stays there.
+fn follow(mtm: MainThreadMarker) {
+    let screens = sys::screens(mtm);
+    if screens.len() < 2 {
+        return;
+    }
+    let pointer = sys::pointer(mtm);
+    let Some(screen) = screens.into_iter().find(|s| s.frame.contains(pointer)) else { return };
+    let since = Instant::now();
+    let camera = STATE.with_borrow_mut(|s| {
+        let State::On(r, view) = s else { return None };
+        let go = view.follow.stays(screen.id, since) && screen.id != view.screen.id && !view.turning;
+        view.turning |= go;
+        go.then(|| r.camera())
+    });
+    let Some(camera) = camera else { return };
+    let turn = TURN.get();
+    in_background(
+        move || camera.turn_to(&screen),
+        move |turned| {
+            if TURN.get() != turn {
+                return;
+            }
+            STATE.with_borrow_mut(|s| {
+                let State::On(_, view) = s else { return };
+                view.turning = false;
+                match turned {
+                    Ok(()) => {
+                        view.screen = screen;
+                        ui::recorder::moved(mtm, &screen);
+                        app::trace("on another screen", since);
+                    }
+                    // It stays where it is, and tries again if the pointer does.
+                    Err(e) => eprintln!("jshot: could not follow the pointer: {e:?}"),
+                }
+            });
+        },
+    );
+}
+
 /// Clears old videos away, unless the user wants to keep them.
 pub fn tidy() {
     if app::settings().trash_videos {
@@ -76,7 +129,7 @@ pub fn tidy() {
     }
 }
 
-/// Records the screen the pointer is on.
+/// Records the screen the pointer is on, and follows it to others.
 pub fn start(mtm: MainThreadMarker) {
     if !is_off() {
         return;
@@ -121,7 +174,10 @@ pub fn start(mtm: MainThreadMarker) {
         move |r| match r {
             Ok(Some((r, microphone))) => {
                 app::trace("recording", since);
-                STATE.set(State::On(Box::new(r), screen, Awake::new("Recording screen")));
+                let looks = ui::popup::Timer::new(LOOK, true, follow);
+                let follow = Follow::new(screen.id, Instant::now());
+                let _held = (looks, Awake::new("Recording screen"));
+                STATE.set(State::On(Box::new(r), View { screen, follow, turning: false, _held }));
                 ui::recorder::started(mtm, microphone);
                 if off.load(Ordering::Relaxed) {
                     stop(mtm); // in the last moment
@@ -143,7 +199,7 @@ pub fn stop_at_last_press(mtm: MainThreadMarker) {
 /// Stops, saves and copies. Does nothing if there is nothing to stop.
 pub fn stop(mtm: MainThreadMarker) {
     match STATE.replace(State::Saving) {
-        State::On(r, screen, _) => {
+        State::On(r, View { screen, .. }) => {
             let since = Instant::now();
             ui::recorder::stopping(mtm);
             in_background(

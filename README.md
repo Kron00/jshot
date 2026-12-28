@@ -43,6 +43,8 @@ You can change the shortcut in Settings. If you want to mark up screenshots, tur
 
 Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd> twice quickly to record the screen your pointer is on, with your voice. The first time you record, macOS asks for microphone access.
 
+If you have more than one display, the recording follows your pointer. Move to another display and the video switches to it.
+
 Press the shortcut once while recording to pause, and once more to keep going. If someone starts talking in the room, pause, handle it, and pick up right where you left off. The mic really turns off during a pause, and the finished video has no gap. Press the shortcut twice to stop, or click the timer in the menu bar.
 
 The video lands on your clipboard as a file. Paste it straight into a message or an AI agent that can watch the frames and hear what you said.

@@ -72,10 +72,19 @@ fn test(dir: &Path) -> Result<(), String> {
     let r = record::start((&screens[0], 0), &file, false, || println!("the recording ended early")).map_err(fail)?;
     println!("recording after {:?}", t.elapsed());
     std::thread::sleep(std::time::Duration::from_secs(3));
+    // With a second display, the last second or so of the video shows that one.
+    let mut length = 3.0;
+    if let Some(other) = screens.get(1) {
+        let t = Instant::now();
+        r.camera().turn_to(other).map_err(fail)?;
+        println!("on another screen after {:?}", t.elapsed());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        length += t.elapsed().as_secs_f64();
+    }
     let t = Instant::now();
     let v = r.stop().map_err(fail)?;
     println!("screen.mp4: {:.1} s, {} KB, stopped in {:?}", v.seconds, v.bytes / 1000, t.elapsed());
-    if (v.seconds - 3.0).abs() > 0.5 { Err("the recording has the wrong length".into()) } else { Ok(()) }
+    if (v.seconds - length).abs() > 0.5 { Err("the recording has the wrong length".into()) } else { Ok(()) }
 }
 
 /// One of everything the editor can draw, on a real screenshot.

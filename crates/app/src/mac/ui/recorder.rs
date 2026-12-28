@@ -41,19 +41,33 @@ fn hint(action: &str) -> String {
     format!("{} to {action}  ·  twice to stop", app::settings().hotkey)
 }
 
+/// Where the pill goes on a screen.
+fn place(mtm: MainThreadMarker, screen: &sys::Screen, w: f64) -> NSRect {
+    let visible = sys::ns_screen(screen.id, mtm).map_or(screen.frame, |s| sys::from_ns(s.visibleFrame(), mtm));
+    let area = jshot_core::geometry::rect(visible.x + (visible.w - w) / 2.0, visible.y + 12.0, w, 46.0);
+    sys::to_ns(&area.rounded(), mtm)
+}
+
+/// The video shows another screen now. The pill goes along.
+pub fn moved(mtm: MainThreadMarker, screen: &sys::Screen) {
+    PILL.with_borrow(|p| {
+        if let Some(p) = p {
+            p.panel.setFrame_display(place(mtm, screen, p.panel.frame().size.width), true);
+        }
+    });
+}
+
 /// Returns the number of the window to leave out of the video.
 pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) -> u32 {
     clear(mtm);
-    let visible = sys::ns_screen(screen.id, mtm).map_or(screen.frame, |s| sys::from_ns(s.visibleFrame(), mtm));
     // “Paused” leaves room for the longer “continue”. Keep “twice to stop” in place.
     let pause = hint("pause");
     let width = popup::text_width(mtm, &hint("continue"));
     let divider = 91.0 + width + 10.0;
     let w = divider + 100.0;
-    let area = jshot_core::geometry::rect(visible.x + (visible.w - w) / 2.0, visible.y + 12.0, w, 46.0).rounded();
     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
         NSPanel::alloc(mtm),
-        sys::to_ns(&area, mtm),
+        place(mtm, screen, w),
         NSWindowStyleMask::NonactivatingPanel,
         NSBackingStoreType::Buffered,
         false,
