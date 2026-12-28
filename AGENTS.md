@@ -23,16 +23,16 @@ Measured on an Apple silicon MacBook without voice, which adds 0.25 MB a minute.
 | --- | --- | --- |
 | Shortcut to overlay | 100 ms, 150 ms for the first one | 45 to 100 ms, 120 to 145 ms |
 | Mouse up to clipboard, area | 50 ms | 15 to 30 ms |
-| Second press to recording | 250 ms | 100 to 200 ms |
+| Second press to recording | 250 ms | 90 to 160 ms |
 | Resume from pause to recording | 150 ms | 20 to 70 ms |
-| Last press to video on clipboard | 100 ms | 20 to 40 ms |
+| Last press to video on clipboard | 100 ms | 20 to 60 ms |
 | Idle memory | 15 MB | 11 MB |
-| Recording memory | 35 MB | 20 to 29 MB |
+| Recording memory | 35 MB | 22 to 26 MB |
 | Idle CPU | 0.1 % | under 0.1 % |
-| Recording CPU | 10 % of one core | 4 to 7 % |
-| 1-minute still-screen video | 0.5 MB | 0.3 MB |
-| 1-minute scrolling-code video | 12 MB | 8.5 MB |
-| `jshot.app` for Apple silicon and Intel | 3 MB | 2 MB |
+| Recording CPU | 15 % of one core, 40 % while the whole screen scrolls | 4 to 14 % still to typing, 23 to 35 % scrolling or film |
+| 1-minute still-screen video | 0.5 MB | 0.04 MB |
+| 1-minute scrolling-code video | 12 MB | 2.0 MB reading, 9 MB nonstop |
+| `jshot.app` for Apple silicon and Intel | 3 MB | 2.5 MB |
 
 ## Before you call it done
 
@@ -48,7 +48,13 @@ Measured on an Apple silicon MacBook without voice, which adds 0.25 MB a minute.
 ## Why things are built this way
 
 - Keep dependencies minimal. Each one adds size, memory, and risk. Prefer macOS frameworks or a small amount of our own code.
-- The recorder settings in `sys/record/encoder.rs` and `screen.rs` come from measuring file size and OCR readability. Measure again before changing any of them.
+- The encoder settings in `crates/core/src/h264/mod.rs` (`sharp`, `rough`, `photo`) and, for films, `sys/record/chip.rs` come from measuring file size and text recognition. Measure again before changing any of them.
+- Recordings keep the display's own pixels (up to 4096 wide) because the screen encoder copies only what moved by whole pixels. Scaling down breaks whole-pixel motion and makes files both larger and blurrier.
+- macOS mixes shades in real apps (not in static pictures of apps), so pixels of one plain color differ by one level and shift as a page scrolls; a one-level difference therefore counts as the same. Test encoder changes with real apps, not only with pictures, because pictures alone missed this and made files 8 times larger.
+- Blocks of one single color are written nearly exactly. Next to each other, even small errors show up as visible patches.
+- A standalone keyframe comes every 300 frames. Fewer keyframes would save a little space, but jumping around in the video would take longer.
+- What a player shows must match what the encoder expects bit for bit, or errors stay and spread across frames. That is why the encoder tests play their output in ffmpeg and check every frame.
+- Only films go to the Mac's video chip. For everything else, the chip produces larger files and blurrier text.
 - Pixel comparison skips unchanged frames. When jshot excludes the recording bar from the video, macOS sends 30 frames a second even when nothing changes, and its list of changed areas is incomplete.
 - Pausing stops the video clock, not the capture stream. Frames and audio keep macOS timestamps, and `Film` maps them into video time so picture and voice stay in sync across pauses. Pausing closes the microphone instead of muting it because people pause when someone talks in the room.
 - A video keeps the size of the display it started on, because many players can't handle a size that changes. Other displays are scaled to fit, with black at the edges.

@@ -18,9 +18,9 @@ macOS ties Screen Recording permission to an app's signature. The first script c
 
 | Path | What it handles |
 | --- | --- |
-| `crates/core` | Pure Rust logic: selection, markup, undo, pixels, MP4 writing, voice leveling, and update checks. Builds and tests on any OS. |
+| `crates/core` | Pure Rust logic: selection, markup, undo, pixels, H.264 video encoder, MP4 writing, voice leveling, and update checks. Builds and tests on any OS. |
 | `crates/app/src/mac/sys` | Thin macOS wrappers: capture, shortcuts, clipboard, and permissions. |
-| `crates/app/src/mac/sys/record` | Screen recorder: display stream, H.264 encoder, and microphone capture. |
+| `crates/app/src/mac/sys/record` | Screen recorder: display stream, video chip for films, and microphone capture. |
 | `crates/app/src/mac/ui` | Windows, overlays, menu bar, and controls. |
 | `crates/app/src/mac/app.rs`, `record.rs` | End-to-end screenshot and recording flows. |
 
@@ -33,7 +33,7 @@ cargo test
 dist/jshot.app/Contents/MacOS/jshot --self-test /tmp/jshot   # runs a real capture
 ```
 
-Run with `JSHOT_TRACE=1` to print step timings. Read [AGENTS.md](AGENTS.md) for the design principles and performance limits for speed, memory, and size.
+The encoder tests play their videos in ffmpeg and are skipped without it. Run with `JSHOT_TRACE=1` to print step timings. Read [AGENTS.md](AGENTS.md) for the design principles and performance limits for speed, memory, and size.
 
 ## Releases
 

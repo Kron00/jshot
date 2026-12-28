@@ -51,7 +51,7 @@ Press the shortcut once while recording to pause, and once more to keep going. I
 
 The video lands on your clipboard as a file. Paste it straight into a message or an AI agent that can watch the frames and hear what you said.
 
-jshot has its own screen recorder, so files stay small and text stays sharp. A minute of typing or talking takes about 0.5 MB, and a minute of nonstop scrolling through code takes about 9 MB. macOS's built-in recorder takes 280 MB for that same scrolling. Recordings run up to 2560 pixels wide, and wider on larger displays. Voice volume levels itself automatically, and jshot warns you right away if the mic is silent, like on a MacBook with the lid closed.
+jshot has its own screen recorder, so files stay small and text stays sharp. A minute of typing or talking takes about 0.5 MB, reading and scrolling takes 2 to 3.5 MB, and nonstop scrolling through code takes about 9 MB. Files are 5 to 108 times smaller than macOS's own recorder, which takes 400 MB for that same scrolling. jshot records every pixel of the display up to 4096 wide, and one pixel per point on 5K and 6K displays. Voice volume levels itself automatically, and jshot warns you right away if the mic is silent, like on a MacBook with the lid closed.
 
 A small bar shows recording status and mic input without appearing in the video. In Settings, you can turn off **Record microphone** or set the bar to fade out after two seconds.
 
@@ -59,7 +59,7 @@ jshot saves recordings to `Movies/jshot` and moves them to the Trash after 7 day
 
 ## Light and private
 
-jshot is native Rust and AppKit, with no web view and no background helpers. The download is 1 MB. It uses about 12 MB of memory when idle and about 30 MB while recording.
+jshot is native Rust and AppKit, with no web view and no background helpers. The download is 1.3 MB. It uses about 12 MB of memory when idle and about 30 MB while recording.
 
 jshot needs no account and sends no telemetry. Screenshots stay on your clipboard, recordings stay in `Movies/jshot`, and the only network traffic is the GitHub update check, which you can turn off in Settings.
 
