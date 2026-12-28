@@ -19,7 +19,7 @@ Requires macOS 14 or later on Apple silicon or Intel.
 3. Click **Move to Applications** to install it or replace an older copy.
 4. Click **Allow…**, turn on jshot under Screen Recording, and relaunch.
 
-After that, jshot updates itself from GitHub releases. Updates install only when their code signature matches the running app, and you can turn auto-updates off in Settings.
+After that, jshot updates itself from GitHub releases. Updates install only when their code signature matches the running app, and they happen in the background without opening a window. If you click **Check Now** in Settings instead, jshot comes back with Settings open to show that it updated. You can turn auto-updates off in Settings.
 
 ## Screenshots
 
@@ -33,7 +33,9 @@ Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>2</kbd>, grab what you want, and paste. S
 
 While dragging, hold <kbd>Shift</kbd> for a square, <kbd>Option</kbd> to grow from the center, or <kbd>Space</kbd> to move the selection. Press <kbd>Esc</kbd> to cancel.
 
-You can change the shortcut in Settings. If you want to mark up screenshots, turn on **Show Edit after a screenshot** there. A brief popup will offer an editor with select, arrow, box, pen, highlighter, text, pixelate, and crop tools. You can also hide the menu bar icon in Settings and reopen jshot anytime to get Settings back.
+After each screenshot, a small popup shows for three seconds. Click **Edit** to mark up the screenshot with select, arrow, box, pen, highlighter, text, pixelate, and crop tools, or ignore the popup and paste.
+
+You can change the shortcut in Settings. You can also hide the menu bar icon there and reopen jshot anytime to get Settings back.
 
 <p align="center">
   <img src="assets/editor.png" width="590" alt="The jshot editor with a box, an arrow, and a label drawn on a chart">

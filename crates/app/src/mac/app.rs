@@ -95,7 +95,7 @@ fn started(mtm: MainThreadMarker) {
     }
     if let Some(place) = updates::settings_before() {
         ui::settings::show_at(mtm, Some(place));
-    } else if first_run || !permissions::can_capture() {
+    } else if first_run || updates::was_by_hand() || !(permissions::can_capture() || updates::was_quiet()) {
         ui::settings::show(mtm);
     }
 }
@@ -136,10 +136,6 @@ pub fn set_hotkey(key: Hotkey) -> bool {
 /// pressing the current one does not start a snip.
 pub fn pause_hotkey(paused: bool) {
     hotkeys::set(hotkeys::Slot::Snip, (!paused).then(|| settings().hotkey));
-}
-
-pub fn set_offer_edit(on: bool) {
-    save(Settings { offer_edit: on, ..settings() });
 }
 
 pub fn set_menu_bar(on: bool) {
@@ -249,9 +245,7 @@ fn picked(mtm: MainThreadMarker, frozen: Frozen, target: Option<Target>) {
             Ok((b, png)) => {
                 pasteboard::copy_png(&png);
                 trace("copied", start);
-                if settings().offer_edit {
-                    ui::popup::show(mtm, b, near);
-                }
+                ui::popup::show(mtm, b, near);
                 done();
             }
             Err(e) => failed(mtm, e),
