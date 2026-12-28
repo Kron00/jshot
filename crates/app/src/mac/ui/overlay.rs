@@ -55,26 +55,25 @@ define_class!(
 struct Outline {
     white: Retained<CALayer>,
     dark: Retained<CALayer>,
-    width: f64,
 }
 
 impl Outline {
-    fn new(parent: &CALayer, width: f64) -> Self {
+    fn new(parent: &CALayer) -> Self {
         let line = |color: Color| {
             let layer = CALayer::layer();
             layer.setBorderColor(Some(&cg_color(color)));
-            layer.setBorderWidth(width);
             layer
         };
         let (white, dark) = (line(Color::WHITE), line(Color::BLACK.with_alpha(0.7)));
         white.addSublayer(&dark);
         parent.addSublayer(&white);
-        Self { white, dark, width }
+        Self { white, dark }
     }
 
     /// `r` is where the white line goes, in the coordinates of the parent.
-    fn place(&self, r: NSRect) {
-        let w = self.width;
+    fn place(&self, r: NSRect, w: f64) {
+        self.white.setBorderWidth(w);
+        self.dark.setBorderWidth(w);
         self.white.setFrame(r);
         self.dark.setFrame(frame(w, w, (r.size.width - 2.0 * w).max(0.0), (r.size.height - 2.0 * w).max(0.0)));
     }
@@ -86,6 +85,7 @@ struct Display {
     base: Retained<CALayer>,
     shade: [Retained<CALayer>; 4],
     outline: Outline,
+    contrast: bool,
     tag: Retained<CALayer>,
     text: Retained<CATextLayer>,
 }
@@ -124,7 +124,7 @@ impl Display {
             base.addSublayer(&layer);
             layer
         });
-        let outline = Outline::new(&base, if contrast { 2.0 } else { 1.0 });
+        let outline = Outline::new(&base);
         let tag = CALayer::layer();
         tag.setCornerRadius(7.0);
         let solid = workspace.accessibilityDisplayShouldReduceTransparency() || contrast;
@@ -136,7 +136,7 @@ impl Display {
         text.setForegroundColor(Some(&cg_color(Color::WHITE)));
         tag.addSublayer(&text);
         base.addSublayer(&tag);
-        Self { panel, screen, base, shade, outline, tag, text }
+        Self { panel, screen, base, shade, outline, contrast, tag, text }
     }
 
     fn local(&self, r: Rect) -> NSRect {
@@ -168,8 +168,10 @@ impl Display {
         self.place(&self.shade[1], rect(s.x, r.bottom(), s.w, s.bottom() - r.bottom()));
         self.place(&self.shade[2], rect(s.x, r.y, r.x - s.x, r.h));
         self.place(&self.shade[3], rect(r.right(), r.y, s.right() - r.right(), r.h));
+        // Bold around a window. Thin around an area, whose edges the user has to see.
+        let width = if self.contrast || picker.area().is_none() { 2.0 } else { 1.0 };
         // The white line goes around the selection, but never off the screen.
-        self.outline.place(self.local(r.inset(-self.outline.width).intersect(&s)));
+        self.outline.place(self.local(r.inset(-width).intersect(&s)), width);
         if picker.area().is_some() {
             let px = r.translate(-s.x, -s.y).scaled(self.screen.scale).rounded();
             let text = format!("{:.0} × {:.0}", px.w, px.h);
@@ -322,7 +324,7 @@ fn confirm(mtm: MainThreadMarker, area: Rect) {
         let view = panel.contentView().unwrap();
         view.setWantsLayer(true);
         let layer = view.layer().unwrap();
-        Outline::new(&layer, 2.0).place(view.bounds());
+        Outline::new(&layer).place(view.bounds(), 2.0);
         layer.setBackgroundColor(Some(&cg_color(Color::WHITE.with_alpha(0.09))));
         panel.orderFrontRegardless();
         if !reduced {
