@@ -9,6 +9,7 @@ pub mod color;
 pub mod document;
 pub mod draw;
 pub mod geometry;
+pub mod h264;
 pub mod hotkey;
 pub mod install;
 pub mod layout;
