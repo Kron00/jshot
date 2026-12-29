@@ -27,16 +27,25 @@ pub fn ns_color(c: Color) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(f(c.r), f(c.g), f(c.b), f(c.a))
 }
 
-pub fn add_path(ctx: &CGContext, p: &Path) {
-    let c = Some(ctx);
+pub fn cg_path(p: &Path) -> CFRetained<CGMutablePath> {
+    let path = CGMutablePath::new();
+    let (c, same) = (Some(&*path), std::ptr::null());
     for s in &p.0 {
-        match *s {
-            Seg::Move(p) => CGContext::move_to_point(c, p.x, p.y),
-            Seg::Line(p) => CGContext::add_line_to_point(c, p.x, p.y),
-            Seg::Curve(a, b, p) => CGContext::add_curve_to_point(c, a.x, a.y, b.x, b.y, p.x, p.y),
-            Seg::Close => CGContext::close_path(c),
+        // Safety: null stands for no transform.
+        unsafe {
+            match *s {
+                Seg::Move(p) => CGMutablePath::move_to_point(c, same, p.x, p.y),
+                Seg::Line(p) => CGMutablePath::add_line_to_point(c, same, p.x, p.y),
+                Seg::Curve(a, b, p) => CGMutablePath::add_curve_to_point(c, same, a.x, a.y, b.x, b.y, p.x, p.y),
+                Seg::Close => CGMutablePath::close_subpath(c),
+            }
         }
     }
+    path
+}
+
+fn add_path(ctx: &CGContext, p: &Path) {
+    CGContext::add_path(Some(ctx), Some(&cg_path(p)));
 }
 
 /// Draws an image upright in a context whose y axis points down.

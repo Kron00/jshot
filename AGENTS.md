@@ -59,6 +59,8 @@ Measured on an Apple silicon MacBook without voice, which adds 0.25 MB a minute.
 - Pausing stops the video clock, not the capture stream. Frames and audio keep macOS timestamps, and `Film` maps them into video time so picture and voice stay in sync across pauses. Pausing closes the microphone instead of muting it because people pause when someone talks in the room.
 - A video keeps the size of the display it started on, because many players can't handle a size that changes. Other displays are scaled to fit, with black at the edges.
 - To follow the pointer to another display, the recorder opens a second stream and closes the first once the new one delivers a frame. Changing a running stream takes two separate calls, and frames that arrive between them may be wrong. The recorder keeps the bar's window from the start, because macOS doesn't list it while it's hidden.
+- Drawings are plain layers on a clear window over the recorded screen. macOS films it like any other window, so the recorder doesn't know about them. The window stays below the menu bar, where a click on the clock must still stop the recording. It never takes the keyboard, because web pages close their menus when they lose it.
+- The crosshair for drawing needs `SetsCursorInBackground`, a private window server switch, because macOS ignores cursor changes from an app that isn't in front. jshot looks it up at run time; without it the pointer stays an arrow.
 - Use H.264 instead of HEVC. HEVC files are a third smaller, but they don't play everywhere.
 - Never change the signing certificate or bundle ID. Installed copies would refuse updates and lose their permissions.
 - Keep logic in `crates/core` with tests. It has no macOS code, and `crates/app` stays thin.

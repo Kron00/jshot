@@ -2,18 +2,55 @@
 //! top of the screen that is not in the video. The pill stays until the end or, if
 //! the user prefers, goes after two seconds and comes back for a pause.
 use super::popup::{self, Timer};
-use super::{floating, frame, label, menu, symbol, sys};
+use super::{floating, frame, label, menu, sketch, symbol, sys};
 use crate::mac::{app, record};
+use jshot_core::sketch::Tool;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::runtime::AnyObject;
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_quartz_core::{CALayer, CATransaction};
 use std::cell::RefCell;
 use sys::permissions::Microphone;
 
+const TOOLS: [(Tool, &str, &str); 4] = [
+    (Tool::Arrow, "arrow.up.right", "Arrow"),
+    (Tool::Circle, "circle", "Circle"),
+    (Tool::Box, "rectangle", "Box"),
+    (Tool::Pen, "pencil.tip", "Pen"),
+];
+
+define_class!(
+    #[unsafe(super(NSPanel))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "JshotBar"]
+    struct Panel;
+    unsafe impl NSObjectProtocol for Panel {}
+    impl Panel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_key(&self) -> bool { false }
+        #[unsafe(method(draw:))]
+        fn draw(&self, _: &AnyObject) { draw(self.mtm(), !sketch::active()); }
+        #[unsafe(method(tool:))]
+        fn tool(&self, tools: &NSSegmentedControl) { sketch::choose(TOOLS[tools.selectedSegment() as usize].0); }
+        #[unsafe(method(undo:))]
+        fn undo(&self, _: &AnyObject) { sketch::undo(); }
+    }
+);
+
+/// To draw on the screen. The tools take the place of the hint.
+struct Drawing {
+    switch: Retained<NSButton>,
+    tools: Retained<NSSegmentedControl>,
+    undo: Retained<NSButton>,
+}
+
 struct Pill {
-    panel: Retained<NSPanel>,
+    panel: Retained<Panel>,
+    screen: sys::Screen,
+    /// There if the user wants to draw.
+    drawing: Option<Drawing>,
     dot: Retained<NSImageView>,
     status: Retained<NSTextField>,
     hint: Retained<NSTextField>,
@@ -50,11 +87,35 @@ fn place(mtm: MainThreadMarker, screen: &sys::Screen, w: f64) -> NSRect {
 
 /// The video shows another screen now. The pill goes along.
 pub fn moved(mtm: MainThreadMarker, screen: &sys::Screen) {
-    PILL.with_borrow(|p| {
+    // What is drawn belongs to the screen before.
+    draw(mtm, false);
+    PILL.with_borrow_mut(|p| {
         if let Some(p) = p {
+            p.screen = *screen;
             p.panel.setFrame_display(place(mtm, screen, p.panel.frame().size.width), true);
         }
     });
+}
+
+/// Lets the user draw on the screen, or takes everything they drew away.
+pub fn draw(mtm: MainThreadMarker, on: bool) {
+    let Some(screen) = PILL.with_borrow(|p| {
+        let p = p.as_ref()?;
+        let d = p.drawing.as_ref()?;
+        d.switch.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+        let tint = if on { NSColor::systemRedColor() } else { NSColor::labelColor() };
+        d.switch.setContentTintColor(Some(&tint));
+        let does = if on { "Stop drawing and clear" } else { "Draw on screen" };
+        d.switch.setAccessibilityLabel(Some(&NSString::from_str(does)));
+        d.switch.setToolTip(Some(&NSString::from_str(&if on { format!("{does} (Esc)") } else { does.into() })));
+        d.tools.setHidden(!on);
+        d.undo.setHidden(!on);
+        p.hint.setHidden(on);
+        Some(p.screen)
+    }) else {
+        return;
+    };
+    if on { sketch::open(mtm, &screen) } else { sketch::close() }
 }
 
 /// Returns the number of the window to leave out of the video.
@@ -62,18 +123,24 @@ pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) -> u32 {
     clear(mtm);
     // “Paused” leaves room for the longer “continue”. Keep “twice to stop” in place.
     let pause = hint("pause");
-    let width = popup::text_width(mtm, &hint("continue"));
+    let mut width = popup::text_width(mtm, &hint("continue"));
+    let draws = app::settings().draw;
+    // Even a short hint like F5 has to leave room for four tools and Undo.
+    let tools_start = 112.0;
+    if draws {
+        width = width.max(199.0);
+    }
     let divider = 91.0 + width + 10.0;
-    let w = divider + 100.0;
-    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-        NSPanel::alloc(mtm),
-        place(mtm, screen, w),
-        NSWindowStyleMask::NonactivatingPanel,
-        NSBackingStoreType::Buffered,
-        false,
-    );
+    let w = divider + if draws { 144.0 } else { 100.0 };
+    let panel: Retained<Panel> = unsafe {
+        msg_send![Panel::alloc(mtm),
+        initWithContentRect: place(mtm, screen, w), styleMask: NSWindowStyleMask::NonactivatingPanel,
+        backing: NSBackingStoreType::Buffered, defer: false]
+    };
     floating(&panel);
-    panel.setIgnoresMouseEvents(true);
+    panel.setIgnoresMouseEvents(!draws);
+    // It can be in the way now that clicks do not go through it.
+    panel.setMovableByWindowBackground(draws);
     panel.setOpaque(false);
     panel.setBackgroundColor(Some(&NSColor::clearColor()));
     panel.setHasShadow(true);
@@ -91,15 +158,62 @@ pub fn starting(mtm: MainThreadMarker, screen: &sys::Screen) -> u32 {
     let detail = label(&content, &pause, frame(91.0, 11.5, width, 20.0));
     detail.setAlignment(NSTextAlignment::Right);
     detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    let line = NSBox::initWithFrame(NSBox::alloc(mtm), frame(divider, 14.0, 1.0, 18.0));
-    line.setBoxType(NSBoxType::Separator);
-    content.addSubview(&line);
+    let line = |x| {
+        let line = NSBox::initWithFrame(NSBox::alloc(mtm), frame(x, 14.0, 1.0, 18.0));
+        line.setBoxType(NSBoxType::Separator);
+        content.addSubview(&line);
+    };
+    line(divider);
     let mic = icon("mic.fill", "Microphone", divider + 10.0);
     let voice = label(&content, "Waiting", frame(divider + 30.0, 11.0, 62.0, 20.0));
     voice.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     voice.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let drawing = draws.then(|| {
+        line(w - 44.0);
+        let button = |name, title, rect, action| {
+            let b = unsafe {
+                NSButton::buttonWithImage_target_action(&symbol(name, title), Some(&panel), Some(action), mtm)
+            };
+            b.setBordered(false);
+            b.setFrame(rect);
+            b.setToolTip(Some(&NSString::from_str(title)));
+            content.addSubview(&b);
+            b
+        };
+        let switch = button("pencil.tip.crop.circle", "Draw on screen", frame(w - 44.0, 2.0, 42.0, 42.0), sel!(draw:));
+        switch.setButtonType(NSButtonType::Toggle);
+        switch.setAlternateImage(Some(&symbol("pencil.tip.crop.circle.fill", "Draw on screen")));
+        switch.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(
+            22.0,
+            unsafe { NSFontWeightMedium },
+        )));
+        switch.setContentTintColor(Some(&NSColor::labelColor()));
+        let undo = button("arrow.uturn.backward", "Undo", frame(divider - 40.0, 7.0, 32.0, 32.0), sel!(undo:));
+        undo.setToolTip(Some(ns_string!("Undo (⌘Z)")));
+        undo.setHidden(true);
+        let tools = NSSegmentedControl::initWithFrame(
+            NSSegmentedControl::alloc(mtm),
+            frame(tools_start, 7.0, divider - tools_start - 44.0, 32.0),
+        );
+        tools.setControlSize(NSControlSize::Large);
+        tools.setSegmentCount(TOOLS.len() as isize);
+        for (i, (tool, name, title)) in TOOLS.iter().enumerate() {
+            tools.setImage_forSegment(Some(&symbol(name, title)), i as isize);
+            tools.setToolTip_forSegment(Some(&NSString::from_str(title)), i as isize);
+            tools.setSelected_forSegment(*tool == sketch::tool(), i as isize);
+        }
+        unsafe {
+            tools.setTarget(Some(&panel));
+            tools.setAction(Some(sel!(tool:)));
+        }
+        tools.setHidden(true);
+        content.addSubview(&tools);
+        Drawing { switch, tools, undo }
+    });
     let pill = Pill {
         panel,
+        screen: *screen,
+        drawing,
         dot,
         status,
         hint: detail,
@@ -287,7 +401,8 @@ fn tick() {
     PILL.with_borrow_mut(|p| {
         let Some(p) = p.as_mut().filter(|p| !p.hidden) else { return };
         p.check(s);
-        if app::settings().fade_bar && p.fading.is_none() {
+        // The way to draw is in the bar.
+        if app::settings().fade_bar && p.drawing.is_none() && p.fading.is_none() {
             if s >= p.until {
                 fade(p);
             } else {
@@ -316,6 +431,7 @@ pub fn stopping(mtm: MainThreadMarker) {
 
 pub fn clear(_mtm: MainThreadMarker) {
     CLOCK.set(None);
+    sketch::close();
     if let Some(p) = PILL.take() {
         p.panel.orderOut(None);
     }

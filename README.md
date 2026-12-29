@@ -53,7 +53,9 @@ The video lands on your clipboard as a file. Paste it straight into a message or
 
 jshot has its own screen recorder, so files stay small and text stays sharp. A minute of typing or talking takes about 0.5 MB, reading and scrolling takes 2 to 3.5 MB, and nonstop scrolling through code takes about 9 MB. Files are 5 to 108 times smaller than macOS's own recorder, which takes 400 MB for that same scrolling. jshot records every pixel of the display up to 4096 wide, and one pixel per point on 5K and 6K displays. Voice volume levels itself automatically, and jshot warns you right away if the mic is silent, like on a MacBook with the lid closed.
 
-A small bar shows recording status and mic input without appearing in the video. In Settings, you can turn off **Record microphone** or set the bar to fade out after two seconds.
+A small bar shows recording status and mic input without appearing in the video. In Settings, you can turn off **Record microphone** or set the bar to fade out after two seconds when the draw button is off.
+
+Turn on **Show draw button in recording bar** in Settings to draw on screen in red, right in the video. Click the button for arrow, circle, box, and pen tools, and drag the bar aside anytime. Hold <kbd>Shift</kbd> for straight lines, round circles, or squares. Press <kbd>⌘</kbd><kbd>Z</kbd> to undo, or <kbd>Esc</kbd> to stop and clear. Clicks draw, while your keyboard still reaches your app.
 
 jshot saves recordings to `Movies/jshot` and moves them to the Trash after 7 days so they don't pile up. Rename or move a video to keep it, or turn this off in Settings.
 

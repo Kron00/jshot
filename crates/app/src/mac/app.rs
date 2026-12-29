@@ -88,6 +88,8 @@ fn started(mtm: MainThreadMarker) {
         match slot {
             hotkeys::Slot::Snip => pressed(mtm, at),
             hotkeys::Slot::Copy | hotkeys::Slot::CopyAlt => ui::popup::copy(mtm),
+            hotkeys::Slot::Leave => ui::recorder::draw(mtm, false),
+            hotkeys::Slot::Undo => ui::sketch::undo(),
         }
     });
     hotkeys::set(hotkeys::Slot::Snip, Some(settings().hotkey));
@@ -151,6 +153,10 @@ pub fn set_trash_videos(on: bool) {
 
 pub fn set_fade_bar(on: bool) {
     save(Settings { fade_bar: on, ..settings() });
+}
+
+pub fn set_draw(on: bool) {
+    save(Settings { draw: on, ..settings() });
 }
 
 pub fn set_voice(on: bool) {

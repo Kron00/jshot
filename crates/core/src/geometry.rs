@@ -52,6 +52,13 @@ impl Point {
         self.distance(a.lerp(b, t))
     }
 
+    /// The corner of a square that starts at `o` and is as big as the longer side.
+    pub fn squared(self, o: Point) -> Point {
+        let (x, y) = (self.x - o.x, self.y - o.y);
+        let side = x.abs().max(y.abs());
+        pt(o.x + side.copysign(x), o.y + side.copysign(y))
+    }
+
     /// Snaps the direction from `anchor` to the nearest multiple of 45 degrees.
     pub fn snapped_to_45(self, anchor: Point) -> Point {
         let step = std::f64::consts::FRAC_PI_4;

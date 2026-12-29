@@ -6,6 +6,7 @@ pub mod overlay;
 pub mod popup;
 pub mod recorder;
 pub mod settings;
+pub mod sketch;
 
 use super::sys;
 use dispatch2::{DispatchQueue, DispatchTime};

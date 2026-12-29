@@ -1,6 +1,6 @@
 //! One editor gesture makes one undo step. All points are original image pixels.
 use crate::document::{Document, Handle, ItemId, Shape, Style, extend_stroke};
-use crate::geometry::{Point, Rect, Size, pt};
+use crate::geometry::{Point, Rect, Size};
 use crate::{Bitmap, color::rgb};
 use std::sync::Arc;
 
@@ -222,19 +222,14 @@ impl Markup {
     }
 }
 
-fn area(start: Point, mut p: Point, square: bool) -> Rect {
-    if square {
-        let (x, y) = (p.x - start.x, p.y - start.y);
-        let side = x.abs().max(y.abs());
-        p = pt(start.x + side.copysign(x), start.y + side.copysign(y));
-    }
-    Rect::from_points(start, p)
+fn area(start: Point, p: Point, square: bool) -> Rect {
+    Rect::from_points(start, if square { p.squared(start) } else { p })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::rect;
+    use crate::geometry::{pt, rect};
 
     fn editor() -> Markup {
         Markup::new(Arc::new(Bitmap::new(500, 400, 2.0)))
