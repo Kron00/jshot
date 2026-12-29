@@ -29,9 +29,9 @@ Measured on an Apple silicon MacBook without voice, which adds 0.25 MB a minute.
 | Idle memory | 15 MB | 11 MB |
 | Recording memory | 35 MB | 22 to 26 MB |
 | Idle CPU | 0.1 % | under 0.1 % |
-| Recording CPU | 15 % of one core, 40 % while the whole screen scrolls | 4 to 14 % still to typing, 23 to 35 % scrolling or film |
+| Recording CPU | 15 % of one core, 50 % while the whole screen scrolls | 4 to 14 % still to typing, 23 to 46 % scrolling or film |
 | 1-minute still-screen video | 0.5 MB | 0.04 MB |
-| 1-minute scrolling-code video | 12 MB | 2.0 MB reading, 9 MB nonstop |
+| 1-minute scrolling-code video | 12 MB | 2.1 MB reading, 9 MB nonstop |
 | `jshot.app` for Apple silicon and Intel | 3 MB | 2.5 MB |
 
 ## Before you call it done
