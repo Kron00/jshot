@@ -7,6 +7,7 @@
 //! macOS supplies the two things no app can bring along: the pixels on screen
 //! and the video chip. Like `capture`, this waits, so call it on a worker thread.
 
+mod chip;
 mod encoder;
 mod screen;
 mod voice;

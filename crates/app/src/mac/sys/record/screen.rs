@@ -25,6 +25,9 @@ use std::time::Duration;
 /// Smooth enough to follow a pointer, and half the work of 60.
 pub const FRAMES_PER_SECOND: i32 = 30;
 
+/// How often to look for the window to leave out. Each look takes some 10 ms.
+const LOOKS: usize = 10;
+
 /// The pixels of a frame, which stay with the window server, and its time.
 pub struct Frame(pub CFRetained<CVImageBuffer>, pub i64);
 // Safety: nobody writes to a frame once it has been handed out.
@@ -101,17 +104,28 @@ struct Stream(Retained<SCStream>, #[allow(dead_code)] Retained<Watcher>);
 unsafe impl Send for Stream {}
 
 impl Camera {
-    /// Returns once the first frame is in. Leaves the window `without` out.
+    /// Returns once the first frame is in. Leaves the window `without` out, unless it is 0.
     pub(super) fn start(
         (screen, without): (&Screen, u32),
         size: (usize, usize),
         encoder: SyncSender<Feed>,
         output: Arc<Output>,
     ) -> Result<Arc<Camera>, Error> {
-        let content = Content::load()?;
+        let mut content = Content::load()?;
+        let mut window = content.window(without);
+        // The window just opened, and macOS may take a moment to list it. Without this, it
+        // would be in the video now and then.
+        for _ in 0..LOOKS {
+            if window.is_some() || without == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            content = Content::load()?;
+            window = content.window(without);
+        }
         let camera = Arc::new(Camera {
             size,
-            without: content.window(without),
+            without: window,
             encoder,
             output,
             queue: DispatchQueue::new("jshot.frames", None),
@@ -155,7 +169,7 @@ impl Stream {
             config.setBackgroundColor(&CGColor::constant_color(Some(kCGColorBlack)).unwrap());
             config.setCaptureResolution(SCCaptureResolutionType::Best);
             config.setMinimumFrameInterval(CMTime::new(1, FRAMES_PER_SECOND));
-            // The format the video chip wants, at a third of the memory of RGB.
+            // What H.264 is made of, at a third of the memory of RGB.
             config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             config.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
             config.setColorSpaceName(kCGColorSpaceSRGB);
