@@ -12,6 +12,6 @@ body:
     attributes:
       label: System details
       description: You can find the jshot version at the bottom of Settings.
-      placeholder: jshot 0.3.0, macOS 15, M1, two displays
+      placeholder: jshot 0.6.0, macOS 15, M1, two displays
     validations:
       required: true
